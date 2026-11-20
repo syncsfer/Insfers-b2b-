@@ -12,7 +12,7 @@ import { Modal } from '@/components/ui/modal';
 import { useToast } from '@/components/ui/toast';
 import { EmailPreviewModal } from '@/components/ui/email-preview-modal';
 import { renderClaimLinkEmail, type ClaimEmailKind } from '@/lib/email';
-import { formatUSDC, formatRelativeTime, formatDate, truncateAddress, getExplorerUrl } from '@/lib/utils';
+import { formatUSDC, formatRelativeTime, formatDate, formatDay, truncateAddress, getExplorerUrl } from '@/lib/utils';
 import { formatAmount } from '@/lib/currencies';
 import { CoinBadge, Money } from '@/components/ui/coin-badge';
 import { ChainBadge } from '@/components/ui/chain-badge';
@@ -481,7 +481,7 @@ export default function RefundsPage() {
                   <p className="text-[13px] text-amber-900">
                     Awaiting claim — <span className="font-semibold">{left}</span> remaining.
                     Unclaimed funds return to your treasury on{' '}
-                    {claimRefund.claim_expires_at ? formatDate(claimRefund.claim_expires_at) : '—'}.
+                    {claimRefund.claim_expires_at ? formatDay(claimRefund.claim_expires_at) : '—'}.
                   </p>
                 </div>
               ) : (

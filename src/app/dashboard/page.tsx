@@ -1,5 +1,6 @@
 'use client';
 
+import Link from 'next/link';
 import { TrendingUp, TrendingDown, CreditCard, Users, DollarSign, Activity } from 'lucide-react';
 import { StatusPill } from '@/components/ui/status-pill';
 import { WalletChip } from '@/components/ui/wallet-chip';
@@ -103,9 +104,9 @@ export default function DashboardPage() {
       <div className="bg-white border border-gray-200 rounded-xl">
         <div className="flex items-center justify-between px-5 py-4 border-b border-gray-200">
           <h2 className="text-sm font-semibold text-gray-900">Recent Payments</h2>
-          <a href="/dashboard/payments" className="text-xs font-medium text-blue-600 hover:text-blue-700">
+          <Link href="/dashboard/payments" className="text-xs font-medium text-blue-600 hover:text-blue-700">
             View all
-          </a>
+          </Link>
         </div>
         <div className="divide-y divide-gray-100">
           {recentPayments.map((payment) => (

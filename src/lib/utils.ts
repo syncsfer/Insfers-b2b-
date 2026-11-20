@@ -45,6 +45,23 @@ export function formatDate(dateString: string): string {
   });
 }
 
+/**
+ * A calendar day, with no time of day.
+ *
+ * Due dates and claim deadlines are days, not instants. Printing
+ * "due Oct 29, 2026, 12:28 PM UTC" reads like a machine wrote it and invites
+ * the reader to wonder whether 1pm is late. Shared with the email templates so
+ * a page and the email about it never disagree.
+ */
+export function formatDay(dateString: string): string {
+  return new Date(dateString).toLocaleDateString('en-US', {
+    month: 'long',
+    day: 'numeric',
+    year: 'numeric',
+    timeZone: 'UTC',
+  });
+}
+
 export function getExplorerUrl(chain: string, txHash: string): string {
   const explorers: Record<string, string> = {
     base: 'https://basescan.org/tx/',

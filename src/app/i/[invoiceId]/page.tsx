@@ -6,7 +6,7 @@ import { FileText, Download, CheckCircle2, Clock, AlertCircle, Zap, ExternalLink
 import { StatusPill } from '@/components/ui/status-pill';
 import { ChainBadge } from '@/components/ui/chain-badge';
 import { useToast } from '@/components/ui/toast';
-import { formatDate } from '@/lib/utils';
+import { formatDate, formatDay } from '@/lib/utils';
 import { getCoin, formatAmount } from '@/lib/currencies';
 import { mockInvoices, mockCustomers, mockReceipts } from '@/lib/mock-data';
 import { useCollection } from '@/lib/use-collection';
@@ -107,7 +107,7 @@ function InvoiceView({
             <AlertCircle size={20} className="text-red-600" />
             <div>
               <p className="text-sm font-semibold text-red-900">Invoice overdue</p>
-              <p className="text-xs text-red-700">Due {formatDate(invoice.due_date)}</p>
+              <p className="text-xs text-red-700">Due {formatDay(invoice.due_date)}</p>
             </div>
           </div>
         )}
@@ -128,7 +128,9 @@ function InvoiceView({
             <div className="flex items-start justify-between">
               <div>
                 <p className="text-xs font-semibold uppercase tracking-wide text-gray-500">Invoice</p>
-                <p className="text-lg font-bold text-gray-900 font-mono mt-1">{invoice.id}</p>
+                {/* A heading, not a styled paragraph — this is the page's
+                    subject, and the only landmark a screen reader has here. */}
+                <h1 className="text-lg font-bold text-gray-900 font-mono mt-1">{invoice.id}</h1>
               </div>
               <StatusPill status={invoice.status} />
             </div>
@@ -150,7 +152,7 @@ function InvoiceView({
               <div>
                 <p className="text-xs font-medium text-gray-500 mb-1">Due date</p>
                 <p className={`text-sm ${isOverdue ? 'text-red-600 font-semibold' : 'text-gray-900'}`}>
-                  {formatDate(invoice.due_date)}
+                  {formatDay(invoice.due_date)}
                 </p>
               </div>
             </div>

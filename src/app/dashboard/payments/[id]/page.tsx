@@ -83,7 +83,9 @@ export default function PaymentDetailPage() {
       <div className="flex items-start justify-between mb-6">
         <div>
           <div className="flex items-center gap-3 mb-2">
-            <span className="text-base font-semibold text-gray-600">{payment.id}</span>
+            {/* The page's subject, so the heading hierarchy starts at h1
+                rather than jumping to the h3s further down. */}
+            <h1 className="text-base font-semibold text-gray-600">{payment.id}</h1>
             <StatusPill status={payment.status} size="lg" />
           </div>
           <div className="flex items-baseline gap-2">

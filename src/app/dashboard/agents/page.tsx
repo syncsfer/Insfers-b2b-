@@ -446,7 +446,11 @@ export default function AgentsPage() {
                 <Wallet size={14} className="text-gray-500" />
                 <span className="text-xs text-gray-500">A dedicated wallet will be created for this agent</span>
               </div>
-              <div className="text-xs font-mono text-gray-400">0xA1B0T...{Math.random().toString(16).slice(2, 6)}</div>
+              {/* The address does not exist until the agent is created, so show
+                  a placeholder rather than inventing one — a random value here
+                  also differed between server and client and re-rolled on every
+                  keystroke in this form. */}
+              <div className="text-xs font-mono text-gray-400">Assigned on creation</div>
               <p className="text-[10px] text-gray-400 mt-1">Fund this wallet with USDC to enable the agent to execute transactions</p>
             </div>
           </div>

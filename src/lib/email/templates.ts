@@ -11,7 +11,7 @@
  */
 
 import { formatAmount, getCoin } from '@/lib/currencies';
-import { formatDate, truncateAddress, getExplorerUrl } from '@/lib/utils';
+import { formatDate, formatDay, truncateAddress, getExplorerUrl } from '@/lib/utils';
 import {
   amountBlock, button, callout, detailTable, escapeHtml, fallbackLink, heading,
   eyebrow, lineItemTable, paragraph, plainText, section, shell, safeUrl,
@@ -54,19 +54,6 @@ function txRow(chain: string, hash: string | null): DetailRow | null {
 
 function capitalise(s: string): string {
   return s.charAt(0).toUpperCase() + s.slice(1);
-}
-
-/**
- * Date without a time.
- *
- * A due date or a claim deadline is a day, not an instant — printing
- * "due Aug 11, 2026, 2:48 PM UTC" invites the recipient to wonder whether
- * 3pm is late, and reads like a machine wrote it.
- */
-function formatDay(iso: string): string {
-  return new Date(iso).toLocaleDateString('en-US', {
-    month: 'long', day: 'numeric', year: 'numeric', timeZone: 'UTC',
-  });
 }
 
 /** Whole days from now until `iso`, floored at zero. */

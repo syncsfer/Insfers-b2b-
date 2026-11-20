@@ -577,7 +577,7 @@ export const API_ENDPOINTS: ApiEndpoint[] = [
     product: 'receipts',
     body: [
       { name: 'payment_intent_id', type: 'string', required: true, description: 'The settled payment to receipt.' },
-      { name: 'email', type: 'string', description: 'Overrides the address on the payment.' },
+      { name: 'email', type: 'string', description: 'Overrides the address on the payment. Required when the payment has no customer_email on file.' },
       { name: 'preview', type: 'boolean', description: 'Render the email and return it without sending.' },
     ],
   },
