@@ -10,12 +10,17 @@ import { CoinBadge } from '@/components/ui/coin-badge';
 import { truncateAddress, getExplorerUrl } from '@/lib/utils';
 import { formatAmount, getCoin } from '@/lib/currencies';
 import { estimateFee, estimateTime, gasAsset } from '@/lib/network-fees';
-import { useCheckoutSession, PROBLEM_COPY } from '@/lib/checkout-session';
+import { useCheckoutSession, PROBLEM_COPY, type CheckoutSession } from '@/lib/checkout-session';
+import { useSettlement } from '@/hooks/use-settlement';
+import { tokenAddressFor, BLOCKER_COPY } from '@/lib/settlement';
+import { LiveSettlement } from './live-settlement';
 import type { CheckoutState, Chain } from '@/types';
 
-const steps = ['Connect', 'Approve', 'Pay'];
+const SIM_STEPS = ['Connect', 'Approve', 'Pay'];
+/** A direct transfer needs no allowance, so there is no approval step. */
+const LIVE_STEPS = ['Connect', 'Pay'];
 
-function StepIndicator({ currentStep }: { currentStep: number }) {
+function StepIndicator({ currentStep, steps }: { currentStep: number; steps: string[] }) {
   return (
     <div className="flex items-center justify-center gap-2 mb-6">
       {steps.map((label, i) => (
@@ -79,6 +84,22 @@ export default function CheckoutPage({ params }: { params: Promise<{ sessionId: 
   const { sessionId } = use(params);
   const { session, problem } = useCheckoutSession(sessionId);
 
+  if (problem) return <Unavailable problem={problem} />;
+  if (!session) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+        <Loader2 size={24} className="animate-spin text-gray-300" />
+      </div>
+    );
+  }
+  return <CheckoutView session={session} />;
+}
+
+/**
+ * Split from the guards above so the settlement hooks — which need a resolved
+ * session — still run unconditionally on every render.
+ */
+function CheckoutView({ session }: { session: CheckoutSession }) {
   const [state, setState] = useState<CheckoutState>('not_connected');
   const [connectedWallet, setConnectedWallet] = useState('');
   // null until the payer types, so the field can fall back to the address on
@@ -89,21 +110,26 @@ export default function CheckoutPage({ params }: { params: Promise<{ sessionId: 
   const [emailTouched, setEmailTouched] = useState(false);
   const [pickedChain, setPickedChain] = useState<Chain | null>(null);
 
-  if (problem) return <Unavailable problem={problem} />;
-  if (!session) {
-    return (
-      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
-        <Loader2 size={24} className="animate-spin text-gray-300" />
-      </div>
-    );
-  }
-
   const coin = getCoin(session.currency);
   const chain: Chain = pickedChain && session.chains.includes(pickedChain)
     ? pickedChain
     : session.chains[0];
 
   const amount = session.amount;
+
+  // Real on-chain settlement. `blocker` is non-null when this deployment
+  // cannot move funds, in which case the simulated flow runs instead and says
+  // so — rather than quietly pretending a transfer happened.
+  const tokenAddress = tokenAddressFor(session.currency, chain);
+  const settlement = useSettlement({
+    amountMinor: amount,
+    currency: session.currency,
+    chain,
+    merchantAddress: session.merchantAddress,
+    tokenAddress,
+  });
+  const live = settlement.blocker === null;
+
   const fee = estimateFee(chain, session.currency);
   const total = amount + fee;
   const money = (minor: number) => formatAmount(minor, coin.symbol);
@@ -117,6 +143,9 @@ export default function CheckoutPage({ params }: { params: Promise<{ sessionId: 
   const email = typedEmail ?? session.customerEmail ?? '';
   const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
   const initials = session.merchantName.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
+
+  const liveStep =
+    settlement.phase === 'disconnected' || settlement.phase === 'connecting' ? 0 : 1;
 
   const currentStep = state === 'not_connected' || state === 'connecting' ? 0 :
     state === 'wrong_chain' || state === 'checking_balance' || state === 'insufficient_usdc' ||
@@ -203,7 +232,29 @@ export default function CheckoutPage({ params }: { params: Promise<{ sessionId: 
 
           {/* Right panel: payment flow */}
           <div className="sm:w-[60%] p-6">
-            <StepIndicator currentStep={currentStep} />
+            <StepIndicator currentStep={live ? liveStep : currentStep} steps={live ? LIVE_STEPS : SIM_STEPS} />
+
+            {!live && settlement.blocker && (
+              <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50 p-3 flex gap-2.5">
+                <AlertTriangle size={14} className="shrink-0 mt-0.5 text-amber-600" />
+                <p className="text-[12px] leading-relaxed text-amber-900">
+                  <span className="font-semibold">Simulated payment.</span>{' '}
+                  {BLOCKER_COPY[settlement.blocker]} Nothing below moves real funds.
+                </p>
+              </div>
+            )}
+
+            {live && (
+              <LiveSettlement
+                settlement={settlement}
+                amountMinor={amount}
+                currency={session.currency}
+                chain={chain}
+                merchantName={session.merchantName}
+              />
+            )}
+
+            {!live && (<>
 
             {state === 'not_connected' && (
               <div className="text-center">
@@ -489,7 +540,9 @@ export default function CheckoutPage({ params }: { params: Promise<{ sessionId: 
               </div>
             )}
 
-            {connectedWallet && state !== 'not_connected' && state !== 'connecting' && state !== 'payment_succeeded' && (
+            </>)}
+
+            {!live && connectedWallet && state !== 'not_connected' && state !== 'connecting' && state !== 'payment_succeeded' && (
               <div className="mt-4 pt-4 border-t border-gray-100 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <div className="w-2 h-2 rounded-full bg-green-500" />

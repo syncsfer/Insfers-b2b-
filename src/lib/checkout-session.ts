@@ -3,6 +3,7 @@
 import { useMemo } from 'react';
 import { useCollection } from '@/lib/use-collection';
 import { useCurrencySettings, acceptedNetworks } from '@/lib/currency-settings';
+import { useOnboarding } from '@/lib/onboarding';
 import { mockPaymentLinks, mockInvoices, mockPayments } from '@/lib/mock-data';
 import type { Chain, Currency, Invoice, PaymentIntent, PaymentLink } from '@/types';
 
@@ -23,6 +24,12 @@ export interface CheckoutSession {
   /** The payment link / invoice / payment intent this session settles. */
   entityId: string;
   merchantName: string;
+  /**
+   * Where funds actually go. Sourced from the merchant's onboarding settlement
+   * wallet — never from fixture data, because settling to a mock address would
+   * send real funds somewhere nobody controls.
+   */
+  merchantAddress: string | null;
   description: string;
   /** Minor units of `currency`. */
   amount: number;
@@ -71,13 +78,14 @@ export function parseSessionId(sessionId: string): { entityId: string; amount: n
   return { entityId: match[1], amount };
 }
 
-/** Merchant identity. Hard-coded until there is a real account to read from. */
+/** Merchant display name. Hard-coded until there is a real account to read from. */
 const MERCHANT = 'Acme Corp';
 
 interface Collections {
   links: PaymentLink[];
   invoices: Invoice[];
   payments: PaymentIntent[];
+  merchantAddress: string | null;
   enabledCurrencies: Currency[];
   networksFor: (currency: Currency) => Chain[];
 }
@@ -105,6 +113,7 @@ export function resolveSession(sessionId: string, data: Collections): ResolvedSe
       source: 'link',
       entityId: link.id,
       merchantName: MERCHANT,
+      merchantAddress: data.merchantAddress,
       description: link.name,
       amount,
       currency: link.currency,
@@ -122,6 +131,7 @@ export function resolveSession(sessionId: string, data: Collections): ResolvedSe
       source: 'invoice',
       entityId: invoice.id,
       merchantName: MERCHANT,
+      merchantAddress: data.merchantAddress,
       description: `Invoice ${invoice.id}`,
       amount: amountFromUrl ?? invoice.amount,
       currency: invoice.currency,
@@ -140,6 +150,7 @@ export function resolveSession(sessionId: string, data: Collections): ResolvedSe
       source: 'payment',
       entityId: payment.id,
       merchantName: MERCHANT,
+      merchantAddress: data.merchantAddress,
       description: payment.description || 'Payment',
       amount: amountFromUrl ?? payment.amount,
       currency: payment.currency,
@@ -165,6 +176,7 @@ export function useCheckoutSession(sessionId: string): ResolvedSession {
   const { items: links } = useCollection<PaymentLink>('payment-links', mockPaymentLinks);
   const { items: invoices } = useCollection<Invoice>('invoices', mockInvoices);
   const { settings } = useCurrencySettings();
+  const { state: onboarding } = useOnboarding();
 
   return useMemo(
     () =>
@@ -172,10 +184,11 @@ export function useCheckoutSession(sessionId: string): ResolvedSession {
         links,
         invoices,
         payments: mockPayments,
+        merchantAddress: onboarding.walletAddress || null,
         enabledCurrencies: settings.enabled,
         networksFor: currency => acceptedNetworks(settings, currency),
       }),
-    [sessionId, links, invoices, settings],
+    [sessionId, links, invoices, settings, onboarding.walletAddress],
   );
 }
 
