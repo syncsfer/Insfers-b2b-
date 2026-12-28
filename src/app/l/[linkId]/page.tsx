@@ -3,12 +3,13 @@
 import { useState, use } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
-import { Zap, Clock, ShieldCheck, AlertCircle, ExternalLink } from 'lucide-react';
+import { Zap, Clock, ShieldCheck, AlertCircle, ExternalLink, Loader2 } from 'lucide-react';
 import { ChainBadge } from '@/components/ui/chain-badge';
 import { useToast } from '@/components/ui/toast';
 import { getCoin, formatAmount } from '@/lib/currencies';
 import { mockPaymentLinks } from '@/lib/mock-data';
 import { useCollection } from '@/lib/use-collection';
+import { usePublicItem } from '@/lib/records';
 import { decodeLink } from '@/lib/portable-link';
 import { networkLabel } from '@/lib/settlement';
 import { useCurrencySettings } from '@/lib/currency-settings';
@@ -22,7 +23,10 @@ export default function PublicPaymentLinkPage({ params }: { params: Promise<{ li
 
   // Terms carried in the URL work in any browser. The dashboard's local store
   // only resolves in the browser that created the link.
-  const portable = decodeLink(linkId, data);
+  const { item, loading, failed } = usePublicItem(linkId);
+  const stored = item?.kind === 'link' ? item.link : null;
+  const merchant = item?.merchantName ?? 'Acme Corp';
+  const portable = stored ?? decodeLink(linkId, data);
   const { items: links } = useCollection<PaymentLink>('payment-links', mockPaymentLinks);
   const link = portable ?? links.find(l => l.id === linkId) ?? null;
   const { settings } = useCurrencySettings();
@@ -56,8 +60,26 @@ export default function PublicPaymentLinkPage({ params }: { params: Promise<{ li
     }
     setPaying(true);
     const query = new URLSearchParams({ chain: activeChain });
-    if (portable && data) query.set('d', data);
+    if (!stored && portable && data) query.set('d', data);
     router.push(`/checkout/sess_${link.id}_${effectiveAmount}?${query}`);
+  }
+
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+        <Loader2 size={24} className="animate-spin text-gray-300" />
+      </div>
+    );
+  }
+  if (failed && !portable) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center px-6 text-center">
+        <div>
+          <h1 className="text-lg font-semibold text-gray-900">We couldn’t load this link</h1>
+          <p className="mt-2 text-sm text-gray-500">Check your connection and reload the page.</p>
+        </div>
+      </div>
+    );
   }
 
   return (
@@ -97,9 +119,9 @@ export default function PublicPaymentLinkPage({ params }: { params: Promise<{ li
               {/* Merchant header */}
               <div className="bg-white rounded-t-xl border border-gray-200 border-b-0 p-6 text-center">
                 <div className="w-14 h-14 rounded-full bg-blue-100 flex items-center justify-center mx-auto mb-3 text-blue-700 font-bold text-lg">
-                  AC
+                  {merchant.slice(0, 2).toUpperCase()}
                 </div>
-                <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">Acme Corp</p>
+                <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">{merchant}</p>
                 <h1 className="text-xl font-bold text-gray-900 mt-1">{link.name}</h1>
               </div>
 

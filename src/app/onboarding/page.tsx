@@ -14,6 +14,7 @@ import { useToast } from '@/components/ui/toast';
 import { STABLECOIN_LIST, STABLECOINS, formatAmount } from '@/lib/currencies';
 import { useConnect, useConnectors } from 'wagmi';
 import { isEvmAddress } from '@/lib/settlement';
+import { api } from '@/lib/api';
 import { useCurrencySettings, networksFor } from '@/lib/currency-settings';
 import { truncateAddress, getExplorerUrl } from '@/lib/utils';
 import {
@@ -73,6 +74,8 @@ export default function OnboardingPage() {
   };
 
   const advance = () => {
+    // The name payers see. Without an account this is refused, which is fine.
+    if (step.id === 'profile') api('/api/account', 'PATCH', { businessName: state.businessName }).catch(() => {});
     completeStep(step.id);
     if (isLast) return;
     setStepIndex(i => i + 1);

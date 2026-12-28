@@ -2,7 +2,9 @@
 
 import { useState } from 'react';
 import { Copy, ExternalLink, Check } from 'lucide-react';
-import { truncateAddress, getExplorerAddressUrl, cn } from '@/lib/utils';
+import { truncateAddress, cn } from '@/lib/utils';
+import { explorerAddressUrl } from '@/lib/settlement';
+import type { Chain } from '@/types';
 
 interface WalletChipProps {
   address: string;
@@ -55,7 +57,7 @@ export function WalletChip({
         </button>
         {showExplorer && (
           <a
-            href={getExplorerAddressUrl(chain, address)}
+            href={explorerAddressUrl(chain as Chain, address)}
             target="_blank"
             rel="noopener noreferrer"
             onClick={e => e.stopPropagation()}

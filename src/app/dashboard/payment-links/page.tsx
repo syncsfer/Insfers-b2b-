@@ -12,13 +12,13 @@ import { Modal } from '@/components/ui/modal';
 import { useToast } from '@/components/ui/toast';
 import { EmailPreviewModal } from '@/components/ui/email-preview-modal';
 import { renderPaymentLinkEmail } from '@/lib/email';
-import { mockPaymentLinks } from '@/lib/mock-data';
-import { useCollection, newId } from '@/lib/use-collection';
+import { PayoutFields, payoutNeeds } from '@/components/payout-fields';
+import { usePaymentLinks } from '@/lib/records';
+import { newId } from '@/lib/use-collection';
 import { getCoin } from '@/lib/currencies';
 import { useCurrencySettings, acceptedNetworks } from '@/lib/currency-settings';
 import { usePayoutAddresses } from '@/lib/payout-addresses';
 import { sharePath } from '@/lib/portable-link';
-import { networkLabel, payoutFor, tokenAddressFor, IS_TESTNET } from '@/lib/settlement';
 import type { PaymentLink, Chain, Currency } from '@/types';
 
 export default function PaymentLinksPage() {
@@ -29,7 +29,8 @@ export default function PaymentLinksPage() {
   const [createdLink, setCreatedLink] = useState<{ id: string; url: string } | null>(null);
   const [emailLink, setEmailLink] = useState<PaymentLink | null>(null);
 
-  const { items: links, add: addLink } = useCollection<PaymentLink>('payment-links', mockPaymentLinks);
+  const { items: links, real, loading, error, addLocal, create } = usePaymentLinks();
+  const [saving, setSaving] = useState(false);
   const { settings } = useCurrencySettings();
 
   // null until the merchant picks — lets the form follow the accepted default
@@ -47,13 +48,7 @@ export default function PaymentLinksPage() {
   const effectiveChains = selectedChains.length ? selectedChains : chainOptions.slice(0, 1);
 
   const { payout, setPayout } = usePayoutAddresses();
-  // Which kinds of wallet the chosen networks pay into, and whether each is set.
-  // A coin with no token contract cannot settle, so it asks for neither.
-  const settling = effectiveChains.filter(c => tokenAddressFor(currency, c));
-  const needsEvm = settling.some(c => c !== 'solana');
-  const needsSolana = settling.includes('solana');
-  const evmOk = !needsEvm || !!payoutFor(payout, 'base');
-  const solanaOk = !needsSolana || !!payoutFor(payout, 'solana');
+  const needs = payoutNeeds(currency, effectiveChains, payout);
 
   /**
    * A coin only exists on some networks, so switching currency has to prune any
@@ -74,7 +69,20 @@ export default function PaymentLinksPage() {
   const parsed = amount.trim() === '' ? null : Math.round(parseFloat(amount) * coin.minorUnits);
   const amountOk = parsed === null || (Number.isSafeInteger(parsed) && parsed > 0);
 
-  const handleCreate = () => {
+  const handleCreate = async () => {
+    if (real) {
+      setSaving(true);
+      try {
+        const id = await create({ name, amount: parsed, currency, chains: effectiveChains, payout });
+        setCreatedLink({ id, url: `${window.location.origin}/l/${id}` });
+        toast('Payment link created');
+      } catch (e) {
+        toast(e instanceof Error ? e.message : 'The link was not saved. Try again.');
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
     const id = newId('pl');
     const link: PaymentLink = {
       id,
@@ -90,7 +98,7 @@ export default function PaymentLinksPage() {
       payout: { evm: payout.evm.trim(), solana: payout.solana.trim() },
     };
     link.url = sharePath(link);
-    addLink(link);
+    addLocal(link);
 
     setCreatedLink({
       id,
@@ -204,7 +212,7 @@ export default function PaymentLinksPage() {
           columns={columns}
           data={links}
           keyExtractor={(l) => l.id}
-          emptyMessage="No payment links yet"
+          emptyMessage={error ?? (loading ? 'Loading…' : 'No payment links yet')}
           emptyAction={
             <button onClick={() => setCreateOpen(true)} className="text-sm text-blue-600 font-medium hover:text-blue-700">
               Create your first payment link
@@ -230,7 +238,7 @@ export default function PaymentLinksPage() {
               <button onClick={closeCreate} className="px-4 py-2 text-sm font-medium text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50">Cancel</button>
               <button
                 onClick={handleCreate}
-                disabled={!name || !amountOk || effectiveChains.length === 0 || !evmOk || !solanaOk}
+                disabled={!name || !amountOk || effectiveChains.length === 0 || !needs.evmOk || !needs.solanaOk || saving}
                 className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50"
               >
                 Create link
@@ -317,42 +325,14 @@ export default function PaymentLinksPage() {
                   Change
                 </Link>
               </p>
-              {settling.length < effectiveChains.length && (
+              {needs.settling.length < effectiveChains.length && (
                 <p className="mt-1 text-[11px] text-amber-700">
                   {currency} cannot settle on-chain yet, so this link can&rsquo;t take a real payment.
                 </p>
               )}
             </div>
 
-            {(needsEvm || needsSolana) && (
-              <div className="space-y-3 rounded-lg border border-gray-200 bg-gray-50 p-3">
-                <div>
-                  <p className="text-sm font-medium text-gray-700">Where you get paid</p>
-                  <p className="text-[11px] text-gray-500">
-                    Wallets you hold the keys to. Payments go straight there
-                    {IS_TESTNET && <> on test networks: {settling.map(networkLabel).join(', ')}</>}.
-                  </p>
-                </div>
-                {needsEvm && (
-                  <PayoutField
-                    label="Ethereum-style wallet (0x…)"
-                    value={payout.evm}
-                    onChange={evm => setPayout({ evm })}
-                    valid={evmOk}
-                    error="Enter a valid 0x wallet address"
-                  />
-                )}
-                {needsSolana && (
-                  <PayoutField
-                    label="Solana wallet"
-                    value={payout.solana}
-                    onChange={solana => setPayout({ solana })}
-                    valid={solanaOk}
-                    error="Enter a Solana wallet address, not a token account"
-                  />
-                )}
-              </div>
-            )}
+            <PayoutFields needs={needs} payout={payout} setPayout={setPayout} />
           </div>
         )}
       </Modal>
@@ -369,25 +349,5 @@ export default function PaymentLinksPage() {
         }
       />
     </div>
-  );
-}
-
-function PayoutField({ label, value, onChange, valid, error }: {
-  label: string; value: string; onChange: (v: string) => void; valid: boolean; error: string;
-}) {
-  return (
-    <label className="block text-[12px] font-medium text-gray-600">
-      {label}
-      <input
-        value={value}
-        onChange={e => onChange(e.target.value.trim())}
-        spellCheck={false}
-        autoComplete="off"
-        className={`w-full mt-1 px-3 py-2 text-xs font-mono border rounded-lg bg-white focus:outline-none focus:ring-2 focus:ring-blue-500 ${
-          value && !valid ? 'border-red-300' : 'border-gray-200'
-        }`}
-      />
-      {value && !valid && <span className="mt-1 block text-[11px] text-red-600">{error}</span>}
-    </label>
   );
 }

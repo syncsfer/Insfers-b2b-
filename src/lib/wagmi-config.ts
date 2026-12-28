@@ -1,10 +1,11 @@
-import { http, fallback, createConfig } from 'wagmi';
+import { http, createConfig } from 'wagmi';
 import { injected } from 'wagmi/connectors';
 import {
   base, mainnet, polygon, arbitrum, optimism,
   baseSepolia, sepolia, polygonAmoy, arbitrumSepolia, optimismSepolia,
 } from 'wagmi/chains';
 import { defineChain } from 'viem';
+import { TESTNET_TRANSPORTS } from '@/lib/rpc';
 
 // ---------------------------------------------------------------------------
 // Arc Testnet -- Custom Chain Definition
@@ -43,13 +44,6 @@ export const arcTestnet = defineChain({
 // (Alchemy, Infura, QuickNode, etc.) for reliability and rate-limit headroom.
 // ---------------------------------------------------------------------------
 
-/**
- * Test networks lean on free public RPCs that go down without notice, so each
- * has a second provider behind it. Set NEXT_PUBLIC_RPC_* to put your own first.
- */
-const rpc = (own: string | undefined, ...urls: string[]) =>
-  own ? http(own) : fallback(urls.map(u => http(u, { timeout: 8_000 })));
-
 export const config = createConfig({
   // State is read after hydration, so server and client markup agree.
   ssr: true,
@@ -72,16 +66,11 @@ export const config = createConfig({
     [polygon.id]: http(),
     [arbitrum.id]: http(),
     [optimism.id]: http(),
-    [baseSepolia.id]: rpc(process.env.NEXT_PUBLIC_RPC_BASE_SEPOLIA,
-      'https://sepolia.base.org', 'https://base-sepolia-rpc.publicnode.com'),
-    [sepolia.id]: rpc(process.env.NEXT_PUBLIC_RPC_SEPOLIA,
-      'https://ethereum-sepolia-rpc.publicnode.com', 'https://rpc.sepolia.org'),
-    [polygonAmoy.id]: rpc(process.env.NEXT_PUBLIC_RPC_AMOY,
-      'https://polygon-amoy-bor-rpc.publicnode.com', 'https://rpc-amoy.polygon.technology'),
-    [arbitrumSepolia.id]: rpc(process.env.NEXT_PUBLIC_RPC_ARBITRUM_SEPOLIA,
-      'https://sepolia-rollup.arbitrum.io/rpc', 'https://arbitrum-sepolia-rpc.publicnode.com'),
-    [optimismSepolia.id]: rpc(process.env.NEXT_PUBLIC_RPC_OP_SEPOLIA,
-      'https://sepolia.optimism.io', 'https://optimism-sepolia-rpc.publicnode.com'),
+    [baseSepolia.id]: TESTNET_TRANSPORTS.base,
+    [sepolia.id]: TESTNET_TRANSPORTS.ethereum,
+    [polygonAmoy.id]: TESTNET_TRANSPORTS.polygon,
+    [arbitrumSepolia.id]: TESTNET_TRANSPORTS.arbitrum,
+    [optimismSepolia.id]: TESTNET_TRANSPORTS.optimism,
   },
 });
 

@@ -29,6 +29,23 @@ function read(): PayoutAddresses {
   return EMPTY;
 }
 
+/**
+ * Forgets wallets saved in this browser by a different account.
+ * What was entered before anyone signed in is kept for the first to do so.
+ */
+export function adoptAccount(id: string) {
+  try {
+    const owner = window.localStorage.getItem('cp.account');
+    if (owner === id) return;
+    if (owner) {
+      window.localStorage.removeItem(KEY);
+      window.localStorage.removeItem('cp.onboarding');
+      hydrated = false;
+    }
+    window.localStorage.setItem('cp.account', id);
+  } catch { /* storage unavailable: nothing was saved to forget */ }
+}
+
 export function usePayoutAddresses() {
   const subscribe = useCallback((l: () => void) => {
     listeners.add(l);

@@ -2,7 +2,7 @@
 
 import { useState, use } from 'react';
 import Link from 'next/link';
-import { FileText, Download, CheckCircle2, Clock, AlertCircle, Zap, ExternalLink, ShieldCheck } from 'lucide-react';
+import { FileText, Download, CheckCircle2, Clock, AlertCircle, Zap, ExternalLink, ShieldCheck, Loader2 } from 'lucide-react';
 import { StatusPill } from '@/components/ui/status-pill';
 import { ChainBadge } from '@/components/ui/chain-badge';
 import { useToast } from '@/components/ui/toast';
@@ -10,6 +10,8 @@ import { formatDate, formatDay } from '@/lib/utils';
 import { getCoin, formatAmount } from '@/lib/currencies';
 import { mockInvoices, mockCustomers, mockReceipts } from '@/lib/mock-data';
 import { useCollection } from '@/lib/use-collection';
+import { usePublicItem } from '@/lib/records';
+import { payableChains } from '@/lib/settlement';
 import type { Chain, Invoice } from '@/types';
 
 export default function PublicInvoicePage({ params }: { params: Promise<{ invoiceId: string }> }) {
@@ -20,23 +22,35 @@ export default function PublicInvoicePage({ params }: { params: Promise<{ invoic
 
   // Same store the dashboard writes to, so an invoice just created resolves here.
   const { items: invoices } = useCollection<Invoice>('invoices', mockInvoices);
-  const invoice = invoices.find(inv => inv.id === invoiceId) ?? null;
+  const { item, loading, failed } = usePublicItem(invoiceId);
+  const stored = item?.kind === 'invoice' ? item.invoice : null;
+  const invoice = stored ?? invoices.find(inv => inv.id === invoiceId) ?? null;
 
-  if (!invoice) return <InvoiceNotFound />;
+  if (loading) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+        <Loader2 size={24} className="animate-spin text-gray-300" />
+      </div>
+    );
+  }
 
-  return <InvoiceView invoice={invoice} selectedChain={selectedChain} setSelectedChain={setSelectedChain} paying={paying} setPaying={setPaying} toast={toast} />;
+  if (!invoice) return <InvoiceNotFound failed={failed} />;
+
+  return <InvoiceView invoice={invoice} merchantName={stored ? item!.merchantName : null} selectedChain={selectedChain} setSelectedChain={setSelectedChain} paying={paying} setPaying={setPaying} toast={toast} />;
 }
 
-function InvoiceNotFound() {
+function InvoiceNotFound({ failed }: { failed: boolean }) {
   return (
     <div className="min-h-screen bg-gray-50 flex items-center justify-center px-6">
       <div className="w-full max-w-md bg-white rounded-xl border border-gray-200 p-8 text-center">
         <div className="w-12 h-12 rounded-full bg-gray-100 flex items-center justify-center mx-auto mb-4">
           <AlertCircle size={20} className="text-gray-400" />
         </div>
-        <h2 className="text-lg font-semibold text-gray-900">Invoice not found</h2>
+        <h2 className="text-lg font-semibold text-gray-900">{failed ? 'We couldn’t load this invoice' : 'Invoice not found'}</h2>
         <p className="text-sm text-gray-500 mt-2">
-          We couldn’t find an invoice at this address. Check the link with whoever sent it.
+          {failed
+            ? 'Check your connection and reload the page.'
+            : 'We couldn’t find an invoice at this address. Check the link with whoever sent it.'}
         </p>
       </div>
     </div>
@@ -44,9 +58,11 @@ function InvoiceNotFound() {
 }
 
 function InvoiceView({
-  invoice, selectedChain, setSelectedChain, paying, setPaying, toast,
+  invoice, merchantName, selectedChain, setSelectedChain, paying, setPaying, toast,
 }: {
   invoice: Invoice;
+  /** Null for sample invoices, which have no account behind them. */
+  merchantName: string | null;
   selectedChain: Chain;
   setSelectedChain: (c: Chain) => void;
   paying: boolean;
@@ -64,13 +80,13 @@ function InvoiceView({
     : null;
   const isOverdue = new Date(invoice.due_date) < new Date() && !isPaid && !isVoid;
   // Only the networks this invoice's coin settles on.
-  const chains: Chain[] = coin.networks;
+  const chains: Chain[] = invoice.payout ? payableChains(invoice.currency, invoice.payout) : coin.networks;
   const activeChain = chains.includes(selectedChain) ? selectedChain : chains[0];
 
   function handlePay() {
     setPaying(true);
     setTimeout(() => {
-      window.location.href = `/checkout/sess_${invoice.id}`;
+      window.location.href = `/checkout/sess_${invoice.id}?chain=${activeChain}`;
     }, 600);
   }
 
@@ -137,8 +153,8 @@ function InvoiceView({
             <div className="grid grid-cols-2 gap-8 mt-8">
               <div>
                 <p className="text-xs font-medium text-gray-500 mb-1">From</p>
-                <p className="text-sm font-semibold text-gray-900">Acme Corp</p>
-                <p className="text-xs text-gray-500">billing@acme.com</p>
+                <p className="text-sm font-semibold text-gray-900">{merchantName ?? 'Acme Corp'}</p>
+                {!merchantName && <p className="text-xs text-gray-500">billing@acme.com</p>}
               </div>
               <div>
                 <p className="text-xs font-medium text-gray-500 mb-1">Billed to</p>

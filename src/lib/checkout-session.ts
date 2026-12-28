@@ -4,6 +4,8 @@ import { useMemo } from 'react';
 import { useCollection } from '@/lib/use-collection';
 import { useCurrencySettings, acceptedNetworks } from '@/lib/currency-settings';
 import { usePayoutAddresses } from '@/lib/payout-addresses';
+import { usePublicItem } from '@/lib/records';
+import { payableChains } from '@/lib/settlement';
 import { decodeLink } from '@/lib/portable-link';
 import { mockPaymentLinks, mockInvoices, mockPayments } from '@/lib/mock-data';
 import type { Chain, Currency, Invoice, PaymentIntent, PaymentLink, PayoutAddresses } from '@/types';
@@ -21,6 +23,8 @@ export type SessionSource = 'link' | 'invoice' | 'payment';
 
 export interface CheckoutSession {
   id: string;
+  /** Held in the database, so payments of it are recorded there. */
+  stored: boolean;
   source: SessionSource;
   /** The payment link / invoice / payment intent this session settles. */
   entityId: string;
@@ -40,6 +44,7 @@ export interface CheckoutSession {
 }
 
 export type SessionProblem =
+  | 'unreachable'
   | 'malformed'
   | 'not_found'
   | 'inactive'
@@ -75,7 +80,7 @@ export function parseSessionId(sessionId: string): { entityId: string; amount: n
   return { entityId: match[1], amount };
 }
 
-/** Merchant display name. Hard-coded until there is a real account to read from. */
+/** Shown for sample data and self-contained links, which have no account. */
 const MERCHANT = 'Acme Corp';
 
 interface Collections {
@@ -83,6 +88,8 @@ interface Collections {
   invoices: Invoice[];
   payments: PaymentIntent[];
   payout: PayoutAddresses;
+  /** Set only for records read from the database. */
+  merchantName?: string;
   enabledCurrencies: Currency[];
   networksFor: (currency: Currency) => Chain[];
 }
@@ -95,7 +102,7 @@ export function resolveSession(sessionId: string, data: Collections): ResolvedSe
   if (!parsed) return fail('malformed');
   const { entityId, amount: amountFromUrl } = parsed;
 
-  let base: Omit<CheckoutSession, 'id' | 'chains'> & { chains: Chain[] };
+  let base: Omit<CheckoutSession, 'id' | 'stored' | 'chains'> & { chains: Chain[] };
 
   if (entityId.startsWith('pl_')) {
     const link = data.links.find(l => l.id === entityId);
@@ -109,7 +116,7 @@ export function resolveSession(sessionId: string, data: Collections): ResolvedSe
     base = {
       source: 'link',
       entityId: link.id,
-      merchantName: MERCHANT,
+      merchantName: data.merchantName ?? MERCHANT,
       payout: link.payout ?? data.payout,
       description: link.name,
       amount,
@@ -127,10 +134,10 @@ export function resolveSession(sessionId: string, data: Collections): ResolvedSe
     base = {
       source: 'invoice',
       entityId: invoice.id,
-      merchantName: MERCHANT,
-      payout: data.payout,
+      merchantName: data.merchantName ?? MERCHANT,
+      payout: invoice.payout ?? data.payout,
       description: `Invoice ${invoice.id}`,
-      amount: amountFromUrl ?? invoice.amount,
+      amount: invoice.amount,
       currency: invoice.currency,
       // An invoice names no networks of its own, so offer every network its
       // currency settles on.
@@ -146,7 +153,7 @@ export function resolveSession(sessionId: string, data: Collections): ResolvedSe
     base = {
       source: 'payment',
       entityId: payment.id,
-      merchantName: MERCHANT,
+      merchantName: data.merchantName ?? MERCHANT,
       payout: data.payout,
       description: payment.description || 'Payment',
       amount: amountFromUrl ?? payment.amount,
@@ -165,7 +172,7 @@ export function resolveSession(sessionId: string, data: Collections): ResolvedSe
   const chains = base.chains.filter(c => data.networksFor(base.currency).includes(c));
   if (chains.length === 0) return fail('no_network');
 
-  return { session: { ...base, id: sessionId, chains }, problem: null };
+  return { session: { ...base, id: sessionId, stored: !!data.merchantName, chains }, problem: null };
 }
 
 /** Resolves a session against the same stores the dashboard writes to. */
@@ -174,9 +181,25 @@ export function useCheckoutSession(sessionId: string, linkData: string | null = 
   const { items: invoices } = useCollection<Invoice>('invoices', mockInvoices);
   const { settings } = useCurrencySettings();
   const { payout } = usePayoutAddresses();
+  const entity = parseSessionId(sessionId)?.entityId ?? null;
+  const { item, loading, failed } = usePublicItem(entity && !entity.startsWith('pi_') ? entity : null);
 
   return useMemo(
     () => {
+      if (loading) return { session: null, problem: null };
+      if (item) {
+        const { currency } = item.kind === 'link' ? item.link : item.invoice;
+        const to = (item.kind === 'link' ? item.link.payout : item.invoice.payout)!;
+        return resolveSession(sessionId, {
+          links: item.kind === 'link' ? [item.link] : [],
+          invoices: item.kind === 'invoice' ? [item.invoice] : [],
+          payments: [],
+          payout: to,
+          merchantName: item.merchantName,
+          enabledCurrencies: [currency],
+          networksFor: () => item.kind === 'link' ? item.link.chains : payableChains(currency, to),
+        });
+      }
       // A link that carries its own terms was issued by the merchant already,
       // so the payer's browser settings have no say in what it accepts.
       const id = parseSessionId(sessionId)?.entityId;
@@ -189,6 +212,8 @@ export function useCheckoutSession(sessionId: string, linkData: string | null = 
           networksFor: () => portable.chains,
         });
       }
+      // Not finding it here proves nothing while the server cannot be asked.
+      if (failed) return { session: null, problem: 'unreachable' };
       return resolveSession(sessionId, {
         links,
         invoices,
@@ -198,12 +223,16 @@ export function useCheckoutSession(sessionId: string, linkData: string | null = 
         networksFor: currency => acceptedNetworks(settings, currency),
       });
     },
-    [sessionId, linkData, links, invoices, settings, payout],
+    [sessionId, linkData, links, invoices, settings, payout, item, loading, failed],
   );
 }
 
 /** Payer-facing explanation for a session that cannot be paid. */
 export const PROBLEM_COPY: Record<SessionProblem, { title: string; detail: string }> = {
+  unreachable: {
+    title: 'We couldn’t load this payment',
+    detail: 'Check your connection and reload the page. Nothing has been charged.',
+  },
   malformed: {
     title: 'This checkout link is not valid',
     detail: 'The address is incomplete or has been altered. Ask whoever sent it for a fresh link.',

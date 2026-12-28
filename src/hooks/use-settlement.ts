@@ -16,6 +16,7 @@ import {
   settlementBlocker, tokenAddressFor, toTokenUnits, type EvmChain,
 } from '@/lib/settlement';
 import type { Settlement, SettlementPhase } from '@/lib/settlement-types';
+import { paymentReference } from '@/lib/payment-reference';
 import type { PaymentAttempt } from '@/lib/payment-attempt';
 import type { Currency, PayoutAddresses } from '@/types';
 
@@ -31,11 +32,13 @@ export function useSettlement(args: {
   currency: Currency;
   chain: EvmChain;
   payout: PayoutAddresses;
+  /** The link or invoice being paid, marked on the transfer itself. */
+  entityId: string;
   /** A payment already broadcast for this session, to pick up again. */
   resume: PaymentAttempt | null;
   onAttempt: (attempt: PaymentAttempt | null) => void;
 }): Settlement {
-  const { amountMinor, currency, chain, payout, resume, onAttempt } = args;
+  const { amountMinor, currency, chain, payout, entityId, resume, onAttempt } = args;
 
   const blocker = settlementBlocker({ currency, chain, payout });
   const chainId = CHAIN_IDS[chain];
@@ -134,7 +137,8 @@ export function useSettlement(args: {
     reset();
     setAttempt(null);
     writeContract(
-      { abi: usdcAbi, address: token, functionName: 'transfer', args: [recipient, amountBase], chainId },
+      { abi: usdcAbi, address: token, functionName: 'transfer', args: [recipient, amountBase], chainId,
+        dataSuffix: paymentReference(entityId) },
       {
         onSuccess: hash => {
           const sent = { chain, hash, settled: false, units: amountBase.toString() };
@@ -144,7 +148,7 @@ export function useSettlement(args: {
         onSettled: () => { inFlight.current = false; },
       },
     );
-  }, [phase, token, recipient, amountBase, mismatch, chainId, chain, writeContract, reset, outcome.error, onAttempt]);
+  }, [phase, token, recipient, amountBase, mismatch, chainId, chain, entityId, writeContract, reset, outcome.error, onAttempt]);
 
   const uncertain = !!outcome.error;
   const error =

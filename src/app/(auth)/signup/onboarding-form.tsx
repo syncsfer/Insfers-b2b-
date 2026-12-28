@@ -3,6 +3,9 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { api, ApiError } from '@/lib/api';
+import { useOnboarding } from '@/lib/onboarding';
+import { adoptAccount } from '@/lib/payout-addresses';
 import { Loader2, ArrowRight, Eye, EyeOff, Check } from 'lucide-react';
 
 const field =
@@ -23,6 +26,9 @@ const perks = [
  */
 export function OnboardingForm() {
   const router = useRouter();
+  const { patch } = useOnboarding();
+  const [businessName, setBusinessName] = useState('');
+  const [error, setError] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
@@ -31,10 +37,25 @@ export function OnboardingForm() {
   const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
   const passwordValid = password.length >= 8;
 
-  const submit = () => {
-    if (!emailValid || !passwordValid) return;
+  const nameValid = businessName.trim().length > 0;
+
+  const submit = async () => {
+    if (!nameValid || !emailValid || !passwordValid) return;
     setLoading(true);
-    setTimeout(() => router.push('/onboarding'), 900);
+    setError('');
+    try {
+      const { id } = await api<{ id: string }>('/api/auth/signup', 'POST', { businessName, email, password });
+      adoptAccount(id);
+    } catch (e) {
+      // Without a database there are no accounts, so the demo carries on.
+      if (!(e instanceof ApiError) || e.database) {
+        setError(e instanceof ApiError ? e.message : 'Could not reach the server. Try again.');
+        setLoading(false);
+        return;
+      }
+    }
+    patch({ businessName: businessName.trim() });
+    router.push('/onboarding');
   };
 
   return (
@@ -59,7 +80,28 @@ export function OnboardingForm() {
         ))}
       </ul>
 
+      {error && (
+        <p role="alert" className="mb-6 rounded-xl border border-red-100 bg-red-50/70 px-4 py-3 text-[13px] text-red-800">
+          {error}
+        </p>
+      )}
+
       <div className="space-y-4">
+        <div>
+          <label htmlFor="business" className="mb-1.5 block text-[13px] font-medium text-gray-700">
+            Business name
+          </label>
+          <input
+            id="business"
+            value={businessName}
+            onChange={e => setBusinessName(e.target.value)}
+            maxLength={80}
+            placeholder="Shown to customers at checkout"
+            autoFocus
+            className={field}
+          />
+        </div>
+
         <div>
           <label htmlFor="email" className="mb-1.5 block text-[13px] font-medium text-gray-700">
             Work email
@@ -71,7 +113,6 @@ export function OnboardingForm() {
             onChange={e => setEmail(e.target.value)}
             onKeyDown={e => e.key === 'Enter' && submit()}
             placeholder="you@company.com"
-            autoFocus
             className={field}
           />
         </div>
@@ -106,7 +147,7 @@ export function OnboardingForm() {
 
         <button
           onClick={submit}
-          disabled={!emailValid || !passwordValid || loading}
+          disabled={!nameValid || !emailValid || !passwordValid || loading}
           className="group !mt-6 flex h-12 w-full items-center justify-center gap-2 rounded-xl bg-blue-600 text-[15px] font-medium text-white shadow-sm shadow-blue-600/20 transition-all hover:bg-blue-700 hover:shadow-md disabled:cursor-not-allowed disabled:opacity-50 disabled:shadow-none active:scale-[0.99]"
         >
           {loading && <Loader2 size={15} className="animate-spin" />}

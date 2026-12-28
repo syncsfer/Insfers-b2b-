@@ -14,10 +14,12 @@ import { CoinBadge, Money } from '@/components/ui/coin-badge';
 import { Timeline } from '@/components/ui/timeline';
 import { Modal } from '@/components/ui/modal';
 import { useToast } from '@/components/ui/toast';
-import { formatDate, formatRelativeTime, getExplorerUrl, truncateAddress } from '@/lib/utils';
+import { formatDate, formatRelativeTime, truncateAddress } from '@/lib/utils';
 import { formatAmount } from '@/lib/currencies';
-import { mockPayments, mockTimeline, mockAgents, mockReceipts } from '@/lib/mock-data';
-import type { ReceiptStatus } from '@/types';
+import { usePayments } from '@/lib/records';
+import { explorerTxUrl, networkLabel } from '@/lib/settlement';
+import { mockTimeline, mockAgents, mockReceipts } from '@/lib/mock-data';
+import type { PaymentIntent, ReceiptStatus, TimelineEvent } from '@/types';
 
 const receiptStatusMeta: Record<ReceiptStatus, { label: string; icon: React.ElementType; className: string }> = {
   sent:      { label: 'Sent',        icon: Send,          className: 'text-blue-700 bg-blue-50 border-blue-200' },
@@ -30,7 +32,25 @@ const receiptStatusMeta: Record<ReceiptStatus, { label: string; icon: React.Elem
 };
 
 export default function PaymentDetailPage() {
-  const params = useParams();
+  const { id } = useParams();
+  const { items, real, loading, error } = usePayments();
+  const payment = items.find(p => p.id === id) ?? (real ? null : items[0]);
+  if (payment) return <PaymentDetail payment={payment} real={real} />;
+  return (
+    <div className="py-24 text-center text-sm text-gray-500">
+      {error ?? (loading ? 'Loading…' : 'Payment not found.')}
+    </div>
+  );
+}
+
+/** What the chain tells us happened. There is no log of the steps before it. */
+const realTimeline = (p: PaymentIntent): TimelineEvent[] => [{
+  id: p.id, type: 'payment_succeeded', title: 'Payment confirmed',
+  description: `Verified on ${networkLabel(p.chain)}`, tx_hash: p.tx_hash,
+  timestamp: p.confirmed_at ?? p.created_at,
+}];
+
+function PaymentDetail({ payment, real }: { payment: PaymentIntent; real: boolean }) {
   const router = useRouter();
   const { toast } = useToast();
   const [activeTab, setActiveTab] = useState<'details' | 'customer'>('details');
@@ -38,7 +58,6 @@ export default function PaymentDetailPage() {
   const [receiptEmail, setReceiptEmail] = useState('');
   const [sending, setSending] = useState(false);
 
-  const payment = mockPayments.find(p => p.id === params.id) || mockPayments[0];
   const receipt = mockReceipts.find(r => r.payment_intent_id === payment.id);
   const receiptStatus: ReceiptStatus = receipt?.status ?? 'not_sent';
   const receiptMeta = receiptStatusMeta[receiptStatus];
@@ -102,7 +121,7 @@ export default function PaymentDetailPage() {
           )}
         </div>
         <div className="flex items-center gap-2">
-          {payment.status === 'succeeded' && (
+          {payment.status === 'succeeded' && !real && (
             <button
               onClick={() => router.push(`/dashboard/refunds?payment=${payment.id}`)}
               className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50"
@@ -112,7 +131,7 @@ export default function PaymentDetailPage() {
           )}
           {payment.tx_hash && (
             <a
-              href={getExplorerUrl(payment.chain, payment.tx_hash)}
+              href={explorerTxUrl(payment.chain, payment.tx_hash)}
               target="_blank"
               rel="noopener noreferrer"
               className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50"
@@ -130,10 +149,10 @@ export default function PaymentDetailPage() {
         timestamp={payment.status === 'succeeded' ? payment.confirmed_at ?? undefined : payment.created_at}
         className="mb-6"
         onAction={
-          payment.status === 'succeeded'
+          payment.status === 'succeeded' && !real
             ? () => router.push(`/dashboard/refunds?payment=${payment.id}`)
             : payment.status === 'failed' && payment.tx_hash
-              ? () => window.open(getExplorerUrl(payment.chain, payment.tx_hash!), '_blank')
+              ? () => window.open(explorerTxUrl(payment.chain, payment.tx_hash!), '_blank')
               : undefined
         }
       />
@@ -215,7 +234,7 @@ export default function PaymentDetailPage() {
           {/* Activity */}
           <div className="bg-white border border-gray-200 rounded-xl p-5">
             <h3 className="text-sm font-semibold text-gray-900 mb-4">Activity</h3>
-            <Timeline events={mockTimeline} />
+            <Timeline events={real ? realTimeline(payment) : mockTimeline} />
           </div>
         </div>
 
@@ -289,7 +308,7 @@ export default function PaymentDetailPage() {
                         <Copy size={13} />
                       </button>
                       <a
-                        href={getExplorerUrl(payment.chain, payment.tx_hash)}
+                        href={explorerTxUrl(payment.chain, payment.tx_hash)}
                         target="_blank"
                         rel="noopener noreferrer"
                         className="text-gray-300 hover:text-gray-500"

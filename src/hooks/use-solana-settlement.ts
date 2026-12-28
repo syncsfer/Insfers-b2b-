@@ -15,6 +15,7 @@ import {
   fromTokenUnits, payoutFor, settlementBlocker, tokenAddressFor, toTokenUnits,
 } from '@/lib/settlement';
 import type { Settlement, SettlementPhase } from '@/lib/settlement-types';
+import { paymentReferenceBytes } from '@/lib/payment-reference';
 import type { PaymentAttempt } from '@/lib/payment-attempt';
 import type { Currency, PayoutAddresses } from '@/types';
 
@@ -127,12 +128,14 @@ async function follow(
  * transaction creates their token account, and the payer covers its rent.
  */
 export function useSolanaSettlement({
-  enabled, amountMinor, currency, payout, resume, onAttempt,
+  enabled, amountMinor, currency, payout, entityId, resume, onAttempt,
 }: {
   enabled: boolean;
   amountMinor: number;
   currency: Currency;
   payout: PayoutAddresses | null | undefined;
+  /** The link or invoice being paid, marked on the transfer itself. */
+  entityId: string;
   /** A payment already broadcast for this session, to pick up again. */
   resume: PaymentAttempt | null;
   onAttempt: (attempt: PaymentAttempt | null) => void;
@@ -268,11 +271,15 @@ export function useSolanaSettlement({
     try {
       const { blockhash, lastValidBlockHeight } =
         await withTimeout(connection.getLatestBlockhash('confirmed'));
+      const transfer = createTransferCheckedInstruction(
+        getAssociatedTokenAddressSync(mint, payer), mint, merchantAta, payer,
+        amountBase!, data!.decimals);
+      transfer.keys.push({
+        pubkey: new PublicKey(paymentReferenceBytes(entityId)), isSigner: false, isWritable: false,
+      });
       const transaction = new Transaction({ feePayer: payer, blockhash, lastValidBlockHeight }).add(
         createAssociatedTokenAccountIdempotentInstruction(payer, merchantAta, merchant, mint),
-        createTransferCheckedInstruction(
-          getAssociatedTokenAddressSync(mint, payer), mint, merchantAta, payer,
-          amountBase!, data!.decimals),
+        transfer,
       );
 
       // Catch a doomed transfer before the wallet prompts for a signature.

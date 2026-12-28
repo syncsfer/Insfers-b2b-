@@ -10,8 +10,10 @@ import { ChainBadge } from '@/components/ui/chain-badge';
 import { CoinBadge, Money } from '@/components/ui/coin-badge';
 import { DataTable, type Column } from '@/components/ui/data-table';
 import { useToast } from '@/components/ui/toast';
-import { formatRelativeTime, truncateAddress, getExplorerUrl } from '@/lib/utils';
-import { mockPayments, mockAgents, mockReceipts } from '@/lib/mock-data';
+import { formatRelativeTime, truncateAddress } from '@/lib/utils';
+import { usePayments } from '@/lib/records';
+import { explorerTxUrl } from '@/lib/settlement';
+import { mockAgents, mockReceipts } from '@/lib/mock-data';
 import type { PaymentIntent, PaymentStatus } from '@/types';
 
 const tabs: { label: string; value: PaymentStatus | 'all' }[] = [
@@ -25,12 +27,13 @@ const tabs: { label: string; value: PaymentStatus | 'all' }[] = [
 export default function PaymentsPage() {
   const router = useRouter();
   const { toast } = useToast();
+  const { items: payments, real, loading, error } = usePayments();
   const [activeTab, setActiveTab] = useState<PaymentStatus | 'all'>('all');
   const [search, setSearch] = useState('');
   const [openMenu, setOpenMenu] = useState<string | null>(null);
 
   const filtered = useMemo(() => {
-    let data = mockPayments;
+    let data = payments;
     if (activeTab !== 'all') {
       data = data.filter(p => p.status === activeTab);
     }
@@ -44,15 +47,15 @@ export default function PaymentsPage() {
       );
     }
     return data;
-  }, [activeTab, search]);
+  }, [payments, activeTab, search]);
 
   const tabCounts = useMemo(() => {
-    const counts: Record<string, number> = { all: mockPayments.length };
-    for (const p of mockPayments) {
+    const counts: Record<string, number> = { all: payments.length };
+    for (const p of payments) {
       counts[p.status] = (counts[p.status] || 0) + 1;
     }
     return counts;
-  }, []);
+  }, [payments]);
 
   const columns: Column<PaymentIntent>[] = [
     {
@@ -165,7 +168,7 @@ export default function PaymentsPage() {
             <Copy size={11} />
           </button>
           <a
-            href={getExplorerUrl(p.chain, p.tx_hash)}
+            href={explorerTxUrl(p.chain, p.tx_hash)}
             target="_blank"
             rel="noopener noreferrer"
             onClick={e => e.stopPropagation()}
@@ -206,7 +209,7 @@ export default function PaymentsPage() {
               >
                 View details
               </button>
-              {p.status === 'succeeded' && (
+              {p.status === 'succeeded' && !real && (
                 <button
                   onClick={(e) => { e.stopPropagation(); router.push(`/dashboard/refunds?payment=${p.id}`); setOpenMenu(null); }}
                   className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
@@ -244,7 +247,7 @@ export default function PaymentsPage() {
                 <>
                   <div className="border-t border-gray-100 my-1" />
                   <a
-                    href={getExplorerUrl(p.chain, p.tx_hash)}
+                    href={explorerTxUrl(p.chain, p.tx_hash)}
                     target="_blank"
                     rel="noopener noreferrer"
                     onClick={e => e.stopPropagation()}
@@ -330,7 +333,7 @@ export default function PaymentsPage() {
           data={filtered}
           onRowClick={(p) => router.push(`/dashboard/payments/${p.id}`)}
           keyExtractor={(p) => p.id}
-          emptyMessage="No payments found"
+          emptyMessage={error ?? (loading ? 'Loading…' : 'No payments found')}
           emptyAction={
             <a href="/dashboard/payment-links" className="text-sm text-blue-600 font-medium hover:text-blue-700">
               Create your first payment link

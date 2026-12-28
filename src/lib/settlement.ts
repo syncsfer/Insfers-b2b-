@@ -99,6 +99,10 @@ export function explorerTxUrl(chain: Chain, hash: string): string {
   return chain === 'solana' && IS_TESTNET ? `${url}?cluster=devnet` : url;
 }
 
+/** The same explorer's page for a wallet. */
+export const explorerAddressUrl = (chain: Chain, address: string) =>
+  explorerTxUrl(chain, address).replace('/tx/', '/address/');
+
 /** The symbol a token contract must report before we will move funds through it. */
 export const EXPECTED_SYMBOL: Record<Currency, string> = {
   USDC: 'USDC',
@@ -185,6 +189,11 @@ export function isSolanaAddress(value: string | null | undefined): value is stri
 export function payoutFor(payout: PayoutAddresses | null | undefined, chain: Chain): string | null {
   if (chain === 'solana') return isSolanaAddress(payout?.solana) ? payout.solana : null;
   return isEvmAddress(payout?.evm) ? payout.evm : null;
+}
+
+/** Networks a currency can really be paid on, given the merchant's wallets. */
+export function payableChains(currency: Currency, payout: PayoutAddresses): Chain[] {
+  return getCoin(currency).networks.filter(c => tokenAddressFor(currency, c) && payoutFor(payout, c));
 }
 
 export type SettlementBlocker =

@@ -12,10 +12,14 @@ import { useToast } from '@/components/ui/toast';
 import { EmailPreviewModal } from '@/components/ui/email-preview-modal';
 import { renderInvoiceEmail } from '@/lib/email';
 import { formatRelativeTime, formatDate } from '@/lib/utils';
-import { mockInvoices, mockAgents, mockCatalogItems, mockCatalogCategories } from '@/lib/mock-data';
+import { PayoutFields, payoutNeeds } from '@/components/payout-fields';
+import { usePayoutAddresses } from '@/lib/payout-addresses';
+import { useInvoices } from '@/lib/records';
+import { payableChains } from '@/lib/settlement';
+import { mockAgents, mockCatalogItems, mockCatalogCategories } from '@/lib/mock-data';
 import { useCollection, newId } from '@/lib/use-collection';
 import type { Invoice, InvoiceItem, Currency } from '@/types';
-import { formatAmount } from '@/lib/currencies';
+import { formatAmount, getCoin } from '@/lib/currencies';
 import { CurrencySelect, CurrencyHint } from '@/components/ui/currency-select';
 import { useCurrencySettings } from '@/lib/currency-settings';
 import { CategoryBadge } from '@/components/ui/category-badge';
@@ -41,7 +45,9 @@ export default function InvoicesPage() {
   const [createdInvoice, setCreatedInvoice] = useState<{ id: string; url: string } | null>(null);
   const [previewInvoice, setPreviewInvoice] = useState<Invoice | null>(null);
 
-  const { items: invoices, add: addInvoice } = useCollection<Invoice>('invoices', mockInvoices);
+  const { items: invoices, real, loading, error, addLocal, create } = useInvoices();
+  const { payout, setPayout } = usePayoutAddresses();
+  const [saving, setSaving] = useState(false);
   const { settings } = useCurrencySettings();
   const invoiceCurrency = pickedCurrency && settings.enabled.includes(pickedCurrency)
     ? pickedCurrency
@@ -104,7 +110,12 @@ export default function InvoicesPage() {
     return item && item.currency === invoiceCurrency ? sum + item.price * l.quantity : sum;
   }, 0);
 
-  const handleCreate = (send: boolean) => {
+  const needs = payoutNeeds(invoiceCurrency, getCoin(invoiceCurrency).networks, payout);
+  // One wallet is enough: the invoice is offered on the networks it covers.
+  const canCreate = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) && lineItems.length > 0 && !saving
+    && (!real || payableChains(invoiceCurrency, payout).length > 0);
+
+  const handleCreate = async (send: boolean) => {
     const id = newId('inv');
     const url = `${typeof window !== 'undefined' ? window.location.origin : ''}/i/${id}`;
     const now = new Date().toISOString();
@@ -120,7 +131,26 @@ export default function InvoicesPage() {
       }];
     });
 
-    addInvoice({
+    if (real) {
+      setSaving(true);
+      try {
+        const saved = await create({
+          customerEmail: email, currency: invoiceCurrency, status: send ? 'sent' : 'draft',
+          dueDate: (dueDate ? new Date(dueDate) : new Date(Date.now() + 14 * 86400_000)).toISOString(),
+          items, memo: description || null, payout,
+        });
+        setCreatedInvoice({ id: saved, url: `${window.location.origin}/i/${saved}` });
+        // No email service is connected, so say what the merchant has to do.
+        toast(send ? 'Invoice created. Copy its link to your customer' : 'Invoice saved as draft');
+      } catch (e) {
+        toast(e instanceof Error ? e.message : 'The invoice was not saved. Try again.');
+      } finally {
+        setSaving(false);
+      }
+      return;
+    }
+
+    addLocal({
       id,
       customer_id: '',
       customer_email: email,
@@ -271,7 +301,7 @@ export default function InvoicesPage() {
       </div>
 
       <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-        <DataTable columns={columns} data={filtered} keyExtractor={(inv) => inv.id} emptyMessage="No invoices found" />
+        <DataTable columns={columns} data={filtered} keyExtractor={(inv) => inv.id} emptyMessage={error ?? (loading ? 'Loading…' : 'No invoices found')} />
       </div>
 
       <Modal
@@ -289,8 +319,8 @@ export default function InvoicesPage() {
           ) : (
             <div className="flex gap-3">
               <button onClick={closeCreate} className="px-4 py-2 text-sm font-medium text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50">Cancel</button>
-              <button onClick={() => handleCreate(false)} disabled={!email || lineItems.length === 0} className="px-4 py-2 text-sm font-medium text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-50">Save draft</button>
-              <button onClick={() => handleCreate(true)} disabled={!email || lineItems.length === 0} className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50">Send invoice</button>
+              <button onClick={() => handleCreate(false)} disabled={!canCreate} className="px-4 py-2 text-sm font-medium text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-50">Save draft</button>
+              <button onClick={() => handleCreate(true)} disabled={!canCreate} className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50">Send invoice</button>
             </div>
           )
         }
@@ -449,6 +479,8 @@ export default function InvoicesPage() {
               )}
 
             </div>
+
+            {real && <PayoutFields needs={needs} payout={payout} setPayout={setPayout} note="One is enough." />}
 
             <div>
               <label className="text-sm font-medium text-gray-700">Due date</label>

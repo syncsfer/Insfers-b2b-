@@ -3,6 +3,7 @@
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import Link from 'next/link';
+import { api, ApiError } from '@/lib/api';
 import { Loader2, Eye, EyeOff, ArrowRight, ArrowLeft, AlertCircle } from 'lucide-react';
 
 const field =
@@ -21,13 +22,25 @@ export default function LoginPage() {
   const [show2FA, setShow2FA] = useState(false);
   const [twoFACode, setTwoFACode] = useState('');
 
-  const handleLogin = () => {
+  const handleLogin = async () => {
     if (!email || !password) {
       setError('Please enter your email and password');
       return;
     }
     setLoading(true);
     setError('');
+    try {
+      await api('/api/auth/login', 'POST', { email, password });
+      window.location.href = '/dashboard';
+      return;
+    } catch (e) {
+      // Without a database there are no accounts, so the demo carries on below.
+      if (!(e instanceof ApiError) || e.database) {
+        setError(e instanceof ApiError ? e.message : 'Could not reach the server. Try again.');
+        setLoading(false);
+        return;
+      }
+    }
     setTimeout(() => {
       setLoading(false);
       // Simulate a 2FA-enrolled account

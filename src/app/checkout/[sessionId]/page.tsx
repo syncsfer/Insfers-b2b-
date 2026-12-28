@@ -1,6 +1,6 @@
 'use client';
 
-import { use, useCallback, useState } from 'react';
+import { use, useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -14,6 +14,7 @@ import { estimateFee, estimateTime, gasAsset } from '@/lib/network-fees';
 import { useCheckoutSession, PROBLEM_COPY, type CheckoutSession } from '@/lib/checkout-session';
 import { settlementBlocker, networkLabel, payoutFor, BLOCKER_COPY } from '@/lib/settlement';
 import { loadAttempt, saveAttempt, type PaymentAttempt } from '@/lib/payment-attempt';
+import { reportPayment } from '@/lib/records';
 import { useMounted } from '@/hooks/use-mounted';
 import { StepIndicator } from './step-indicator';
 import { LivePayment } from './live-settlement';
@@ -96,7 +97,15 @@ function CheckoutView({ session }: { session: CheckoutSession }) {
   // Set while a real transfer is in flight, so the network cannot change under it.
   const [locked, setLocked] = useState(false);
   const [round, setRound] = useState(0);
-  const onAttempt = useCallback((a: PaymentAttempt | null) => saveAttempt(session.id, a), [session.id]);
+  const { id: sessionId, entityId, stored } = session;
+  const onAttempt = useCallback((a: PaymentAttempt | null) => {
+    saveAttempt(sessionId, a);
+    if (a && stored) void reportPayment(entityId, a.chain, a.hash);
+  }, [sessionId, entityId, stored]);
+  // Said again on return, in case the first report never got through.
+  useEffect(() => {
+    if (resume && stored) void reportPayment(entityId, resume.chain, resume.hash);
+  }, [resume, entityId, stored]);
 
   const coin = getCoin(session.currency);
   const chain: Chain = pickedChain && session.chains.includes(pickedChain)

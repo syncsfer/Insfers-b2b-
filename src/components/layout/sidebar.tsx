@@ -8,6 +8,8 @@ import {
   ShieldCheck, RefreshCw, GitBranch, ArrowLeftRight, HelpCircle,
   AlertCircle, Bot, Send, Wallet, LogOut, Coins, Package, LifeBuoy, Scale, BookOpen,
 } from 'lucide-react';
+import { api } from '@/lib/api';
+import { useAccountInfo } from '@/lib/account';
 import { cn } from '@/lib/utils';
 
 const navItems: { label: string; href: string; icon: React.ElementType; badge?: boolean }[] = [
@@ -33,6 +35,14 @@ const navItems: { label: string; href: string; icon: React.ElementType; badge?: 
 
 export function Sidebar() {
   const pathname = usePathname();
+  const { account } = useAccountInfo();
+  const name = account?.businessName ?? 'Acme Corp';
+
+  // A full load, so nothing of this account stays in memory for the next.
+  const signOut = async () => {
+    await api('/api/auth/logout', 'POST', {}).catch(() => {});
+    window.location.href = '/login';
+  };
 
   return (
     <aside className="w-[240px] h-screen bg-sidebar border-r border-border flex flex-col fixed left-0 top-0 z-40">
@@ -109,20 +119,20 @@ export function Sidebar() {
         </Link>
         <div className="flex items-center gap-3 px-3 py-2">
           <div className="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center text-blue-700 text-xs font-bold shrink-0">
-            AC
+            {name.slice(0, 2).toUpperCase()}
           </div>
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-medium text-gray-900 truncate">Acme Corp</p>
-            <p className="text-[11px] text-gray-500 truncate">admin@acme.com</p>
+            <p className="text-sm font-medium text-gray-900 truncate">{name}</p>
+            <p className="text-[11px] text-gray-500 truncate">{account?.email ?? 'admin@acme.com'}</p>
           </div>
-          <Link
-            href="/login"
+          <button
+            onClick={signOut}
             title="Sign out"
             aria-label="Sign out"
             className="p-1.5 rounded-md text-gray-400 hover:text-gray-700 hover:bg-gray-100 shrink-0"
           >
             <LogOut size={15} />
-          </Link>
+          </button>
         </div>
       </div>
     </aside>

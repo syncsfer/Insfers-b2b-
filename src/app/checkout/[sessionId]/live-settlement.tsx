@@ -36,7 +36,8 @@ function EvmPayment(props: LivePaymentProps) {
   const { session, chain, resume, onAttempt } = props;
   const settlement = useSettlement({
     amountMinor: session.amount, currency: session.currency,
-    chain: chain as EvmChain, payout: session.payout, resume, onAttempt,
+    chain: chain as EvmChain, payout: session.payout,
+    entityId: session.entityId, resume, onAttempt,
   });
   return <LiveFlow {...props} settlement={settlement} />;
 }
@@ -45,7 +46,7 @@ function SolanaPayment(props: LivePaymentProps) {
   const { session, resume, onAttempt } = props;
   const settlement = useSolanaSettlement({
     enabled: true, amountMinor: session.amount, currency: session.currency, payout: session.payout,
-    resume, onAttempt,
+    entityId: session.entityId, resume, onAttempt,
   });
   return <LiveFlow {...props} settlement={settlement} />;
 }

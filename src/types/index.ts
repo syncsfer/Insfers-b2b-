@@ -149,6 +149,8 @@ export interface Invoice {
   paid_at: string | null;
   payment_intent_id: string | null;
   items: InvoiceItem[];
+  /** Merchant wallets this invoice pays into, when it is stored in the database. */
+  payout?: PayoutAddresses;
   memo: string | null;
   created_at: string;
   created_by: 'human' | 'agent';
