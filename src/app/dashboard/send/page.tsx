@@ -18,6 +18,7 @@ import { mockTransfers, mockSavedRecipients } from '@/lib/mock-data';
 import { useCollection, newId } from '@/lib/use-collection';
 import type { Chain, Currency, Transfer, SavedRecipient } from '@/types';
 import { STABLECOINS, STABLECOIN_LIST, getCoin, formatAmount, toUsdCents } from '@/lib/currencies';
+import { estimateFee, estimateTime } from '@/lib/network-fees';
 
 type SendStep = 'form' | 'review' | 'sending' | 'success' | 'error';
 
@@ -37,20 +38,6 @@ const balances: Record<Currency, number> = {
   HTGC: 62_400_000,
 };
 
-/**
- * Network fee in the sending currency's minor units. The underlying gas cost is
- * denominated in USD, so it is converted into the coin being sent.
- */
-function estimateFee(chain: Chain, currency: Currency): number {
-  const usdCents: Record<Chain, number> = { base: 1, arbitrum: 2, optimism: 2, polygon: 1, ethereum: 250 };
-  const perUsdCent: Record<Currency, number> = { USDC: 1, EURC: 0.93, JPYC: 1.56, HTGC: 1.32 };
-  return Math.max(1, Math.round(usdCents[chain] * perUsdCent[currency]));
-}
-
-function estimateTime(chain: Chain): string {
-  const times: Record<Chain, string> = { base: '~2 seconds', arbitrum: '~3 seconds', optimism: '~3 seconds', polygon: '~5 seconds', ethereum: '~15 seconds' };
-  return times[chain] || '~5 seconds';
-}
 
 export default function SendMoneyPage() {
   const { toast } = useToast();

@@ -1,10 +1,16 @@
 'use client';
 
-import { useState, useEffect } from 'react';
+import { use, useState } from 'react';
 import Link from 'next/link';
-import { Wallet, AlertTriangle, Loader2, Check, X, ExternalLink, Copy, ChevronDown, ShieldCheck, Mail } from 'lucide-react';
+import {
+  AlertTriangle, Loader2, Check, X, ExternalLink, Copy, ShieldCheck, Mail, ArrowLeft,
+} from 'lucide-react';
 import { ChainBadge } from '@/components/ui/chain-badge';
-import { formatUSDC, truncateAddress, getExplorerUrl } from '@/lib/utils';
+import { CoinBadge } from '@/components/ui/coin-badge';
+import { truncateAddress, getExplorerUrl } from '@/lib/utils';
+import { formatAmount, getCoin } from '@/lib/currencies';
+import { estimateFee, estimateTime, gasAsset } from '@/lib/network-fees';
+import { useCheckoutSession, PROBLEM_COPY } from '@/lib/checkout-session';
 import type { CheckoutState, Chain } from '@/types';
 
 const steps = ['Connect', 'Approve', 'Pay'];
@@ -39,7 +45,7 @@ function WalletButton({ name, color, onClick }: { name: string; color: string; o
       onClick={onClick}
       className="w-full sm:w-60 h-14 flex items-center gap-3 px-4 bg-white border border-gray-200 rounded-xl hover:border-gray-300 hover:shadow-sm transition-all"
     >
-      <div className={`w-8 h-8 rounded-lg flex items-center justify-center text-white text-xs font-bold`} style={{ backgroundColor: color }}>
+      <div className="w-8 h-8 rounded-lg flex items-center justify-center text-white text-xs font-bold" style={{ backgroundColor: color }}>
         {name[0]}
       </div>
       <span className="text-sm font-medium text-gray-900">{name}</span>
@@ -47,20 +53,70 @@ function WalletButton({ name, color, onClick }: { name: string; color: string; o
   );
 }
 
-export default function CheckoutPage() {
+/** Shown when the session cannot be paid, with the reason stated plainly. */
+function Unavailable({ problem }: { problem: keyof typeof PROBLEM_COPY }) {
+  const copy = PROBLEM_COPY[problem];
+  return (
+    <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
+      <div className="w-full max-w-md bg-white rounded-2xl shadow-xl p-8 text-center">
+        <div className="w-12 h-12 rounded-full bg-gray-100 flex items-center justify-center mx-auto mb-4">
+          <AlertTriangle size={20} className="text-gray-400" />
+        </div>
+        <h1 className="text-lg font-semibold text-gray-900">{copy.title}</h1>
+        <p className="text-sm text-gray-500 mt-2 leading-relaxed">{copy.detail}</p>
+        <Link
+          href="/security"
+          className="mt-6 inline-flex items-center gap-1.5 text-[11px] text-gray-400 hover:text-blue-500"
+        >
+          <ShieldCheck size={11} /> Secured by Chain Payments
+        </Link>
+      </div>
+    </div>
+  );
+}
+
+export default function CheckoutPage({ params }: { params: Promise<{ sessionId: string }> }) {
+  const { sessionId } = use(params);
+  const { session, problem } = useCheckoutSession(sessionId);
+
   const [state, setState] = useState<CheckoutState>('not_connected');
   const [connectedWallet, setConnectedWallet] = useState('');
-  const [email, setEmail] = useState('');
+  // null until the payer types, so the field can fall back to the address on
+  // the invoice. Derived rather than copied in an effect, which would both lag
+  // a render behind and clobber whatever they had typed when the session
+  // resolved from local storage.
+  const [typedEmail, setTypedEmail] = useState<string | null>(null);
   const [emailTouched, setEmailTouched] = useState(false);
-  const chain: Chain = 'base';
-  const amount = 5000;
-  const fee = 2;
+  const [pickedChain, setPickedChain] = useState<Chain | null>(null);
+
+  if (problem) return <Unavailable problem={problem} />;
+  if (!session) {
+    return (
+      <div className="min-h-screen bg-gray-50 flex items-center justify-center">
+        <Loader2 size={24} className="animate-spin text-gray-300" />
+      </div>
+    );
+  }
+
+  const coin = getCoin(session.currency);
+  const chain: Chain = pickedChain && session.chains.includes(pickedChain)
+    ? pickedChain
+    : session.chains[0];
+
+  const amount = session.amount;
+  const fee = estimateFee(chain, session.currency);
   const total = amount + fee;
-  const merchantName = 'Acme Corp';
+  const money = (minor: number) => formatAmount(minor, coin.symbol);
+
+  // A balance the payer is short by, so the insufficient-funds copy quotes real
+  // figures rather than a fixed dollar amount.
+  const simulatedBalance = Math.floor(total * 0.4);
+
   const txHash = '0xabc123def456789abc123def456789abc123def456789abc123def456789abcd';
   const receiptUrl = '/r/rcpt_demo';
-
+  const email = typedEmail ?? session.customerEmail ?? '';
   const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
+  const initials = session.merchantName.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
 
   const currentStep = state === 'not_connected' || state === 'connecting' ? 0 :
     state === 'wrong_chain' || state === 'checking_balance' || state === 'insufficient_usdc' ||
@@ -68,60 +124,99 @@ export default function CheckoutPage() {
     state === 'approval_failed' ? 1 :
     2;
 
-  const simulateFlow = (walletName: string) => {
+  const simulateFlow = () => {
     setState('connecting');
     setTimeout(() => {
       setConnectedWallet('0x1a2b3c4d5e6f7890abcdef1234567890abcdef12');
       setState('checking_balance');
-      setTimeout(() => {
-        setState('ready_for_approval');
-      }, 1000);
+      setTimeout(() => setState('ready_for_approval'), 1000);
     }, 1500);
   };
+
+  const chainLabel = chain.charAt(0).toUpperCase() + chain.slice(1);
 
   return (
     <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
       <div className="w-full max-w-[600px] bg-white rounded-2xl shadow-xl overflow-hidden">
         <div className="flex flex-col sm:flex-row">
-          {/* Left panel: Order summary */}
+          {/* Left panel: order summary */}
           <div className="sm:w-[40%] bg-gray-50 p-6 border-b sm:border-b-0 sm:border-r border-gray-200">
             <div className="w-10 h-10 rounded-lg bg-blue-600 flex items-center justify-center mb-3">
-              <span className="text-white font-bold text-sm">A</span>
+              <span className="text-white font-bold text-sm">{initials}</span>
             </div>
-            <h2 className="text-base font-bold text-gray-900">{merchantName}</h2>
-            <p className="text-sm text-gray-500 mt-1">One-time purchase</p>
+            <h2 className="text-base font-bold text-gray-900">{session.merchantName}</h2>
+            <p className="text-sm text-gray-500 mt-1 break-words">{session.description}</p>
+
             <div className="mt-6 space-y-2 text-sm">
-              <div className="flex justify-between"><span className="text-gray-500">Subtotal</span><span className="text-gray-900">{formatUSDC(amount)}</span></div>
-              <div className="flex justify-between"><span className="text-gray-500">Network fee</span><span className="text-gray-900">~{formatUSDC(fee)}</span></div>
-              <div className="border-t border-gray-200 pt-2 flex justify-between font-semibold">
+              <div className="flex justify-between gap-2">
+                <span className="text-gray-500">Subtotal</span>
+                <span className="text-gray-900 tabular-nums">{money(amount)}</span>
+              </div>
+              <div className="flex justify-between gap-2">
+                <span className="text-gray-500">Network fee</span>
+                <span className="text-gray-900 tabular-nums">~{money(fee)}</span>
+              </div>
+              <div className="border-t border-gray-200 pt-2 flex justify-between gap-2 font-semibold">
                 <span className="text-gray-900">Total</span>
-                <span className="text-gray-900">{formatUSDC(total)}</span>
+                <span className="text-gray-900 tabular-nums">{money(total)}</span>
               </div>
             </div>
-            <div className="mt-4 flex items-center gap-2">
-              <ChainBadge chain={chain} />
-              <span className="text-xs text-gray-500">Network</span>
+
+            <div className="mt-4">
+              <CoinBadge currency={coin.symbol} size="sm" showName />
             </div>
+
+            {/* Network choice — it changes the fee, so it belongs with the total. */}
+            <div className="mt-4">
+              <p className="text-[11px] font-medium text-gray-500 mb-1.5">
+                {session.chains.length > 1 ? 'Choose network' : 'Network'}
+              </p>
+              {session.chains.length > 1 ? (
+                <div className="flex flex-wrap gap-1.5">
+                  {session.chains.map(c => (
+                    <button
+                      key={c}
+                      onClick={() => setPickedChain(c)}
+                      disabled={state !== 'not_connected'}
+                      title={`${estimateFee(c, session.currency) === fee ? '' : 'Fee '}~${formatAmount(estimateFee(c, session.currency), coin.symbol)} · ${estimateTime(c)}`}
+                      className={`px-2 py-1 rounded-lg border transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
+                        chain === c ? 'border-blue-500 bg-blue-50' : 'border-gray-200 bg-white hover:bg-gray-50'
+                      }`}
+                    >
+                      <ChainBadge chain={c} />
+                    </button>
+                  ))}
+                </div>
+              ) : (
+                <ChainBadge chain={chain} />
+              )}
+              <p className="mt-1.5 text-[11px] text-gray-400">{estimateTime(chain)} to settle</p>
+            </div>
+
+            <Link
+              href={session.originUrl}
+              className="mt-5 inline-flex items-center gap-1 text-[11px] text-gray-400 hover:text-gray-600"
+            >
+              <ArrowLeft size={11} /> Back
+            </Link>
           </div>
 
-          {/* Right panel: Payment flow */}
+          {/* Right panel: payment flow */}
           <div className="sm:w-[60%] p-6">
             <StepIndicator currentStep={currentStep} />
 
-            {/* State: Not Connected */}
             {state === 'not_connected' && (
               <div className="text-center">
                 <h3 className="text-lg font-semibold text-gray-900 mb-1">Connect your wallet</h3>
-                <p className="text-sm text-gray-500 mb-6">Choose a wallet to pay with USDC</p>
+                <p className="text-sm text-gray-500 mb-6">Choose a wallet to pay with {coin.symbol}</p>
                 <div className="flex flex-col items-center gap-3">
-                  <WalletButton name="MetaMask" color="#E2761B" onClick={() => simulateFlow('MetaMask')} />
-                  <WalletButton name="WalletConnect" color="#3B99FC" onClick={() => simulateFlow('WalletConnect')} />
-                  <WalletButton name="Coinbase Wallet" color="#0052FF" onClick={() => simulateFlow('Coinbase')} />
+                  <WalletButton name="MetaMask" color="#E2761B" onClick={simulateFlow} />
+                  <WalletButton name="WalletConnect" color="#3B99FC" onClick={simulateFlow} />
+                  <WalletButton name="Coinbase Wallet" color="#0052FF" onClick={simulateFlow} />
                 </div>
               </div>
             )}
 
-            {/* State: Connecting */}
             {state === 'connecting' && (
               <div className="text-center py-8">
                 <Loader2 size={32} className="animate-spin mx-auto text-blue-600 mb-4" />
@@ -130,47 +225,48 @@ export default function CheckoutPage() {
               </div>
             )}
 
-            {/* State: Wrong Chain */}
             {state === 'wrong_chain' && (
               <div className="text-center py-4">
                 <AlertTriangle size={32} className="mx-auto text-amber-500 mb-4" />
                 <h3 className="text-lg font-semibold text-gray-900 mb-1">Wrong network</h3>
                 <p className="text-sm text-gray-500 mb-4">
-                  You&apos;re connected to Ethereum. Please switch to Base.
+                  Your wallet is on a different network. Please switch to {chainLabel}.
                 </p>
                 <div className="flex items-center justify-center gap-3 mb-6">
-                  <span className="px-3 py-1 text-xs font-medium bg-amber-50 text-amber-700 rounded-full border border-amber-200">Ethereum</span>
+                  <span className="px-3 py-1 text-xs font-medium bg-amber-50 text-amber-700 rounded-full border border-amber-200">
+                    Current network
+                  </span>
                   <span className="text-gray-400">→</span>
-                  <ChainBadge chain="base" />
+                  <ChainBadge chain={chain} />
                 </div>
                 <button onClick={() => setState('checking_balance')} className="w-full sm:w-auto px-6 py-3 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700">
-                  Switch to Base
+                  Switch to {chainLabel}
                 </button>
                 <button onClick={() => setState('not_connected')} className="block mx-auto mt-3 text-sm text-gray-500 hover:text-gray-700">Cancel</button>
               </div>
             )}
 
-            {/* State: Checking Balance */}
             {state === 'checking_balance' && (
               <div className="text-center py-8">
                 <Loader2 size={32} className="animate-spin mx-auto text-blue-600 mb-4" />
-                <p className="text-sm text-gray-500">Checking USDC balance...</p>
+                <p className="text-sm text-gray-500">Checking {coin.symbol} balance...</p>
               </div>
             )}
 
-            {/* State: Insufficient USDC */}
             {state === 'insufficient_usdc' && (
               <div className="text-center py-4">
                 <div className="w-12 h-12 rounded-full bg-red-100 flex items-center justify-center mx-auto mb-4">
                   <X size={20} className="text-red-600" />
                 </div>
-                <h3 className="text-lg font-semibold text-gray-900 mb-1">Insufficient USDC</h3>
+                <h3 className="text-lg font-semibold text-gray-900 mb-1">Insufficient {coin.symbol}</h3>
                 <p className="text-sm text-gray-500 mb-2">
-                  You need {formatUSDC(total)} USDC but only have $10.00
+                  You need {money(total)} {coin.symbol} but only have {money(simulatedBalance)}.
                 </p>
-                <p className="text-sm text-gray-500 mb-6">Amount needed: $40.02</p>
+                <p className="text-sm text-gray-500 mb-6">
+                  Short by {money(total - simulatedBalance)}.
+                </p>
                 <button className="w-full sm:w-auto px-6 py-3 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 mb-3">
-                  Get USDC
+                  Get {coin.symbol}
                 </button>
                 <button onClick={() => setState('not_connected')} className="block mx-auto text-sm text-gray-500 hover:text-gray-700">
                   Use different wallet
@@ -178,14 +274,17 @@ export default function CheckoutPage() {
               </div>
             )}
 
-            {/* State: Insufficient Gas */}
             {state === 'insufficient_gas' && (
               <div className="text-center py-4">
                 <AlertTriangle size={32} className="mx-auto text-amber-500 mb-4" />
-                <h3 className="text-lg font-semibold text-gray-900 mb-1">Insufficient ETH for gas</h3>
-                <p className="text-sm text-gray-500 mb-6">You need ~0.001 ETH to pay transaction fees</p>
+                <h3 className="text-lg font-semibold text-gray-900 mb-1">
+                  Insufficient {gasAsset(chain)} for gas
+                </h3>
+                <p className="text-sm text-gray-500 mb-6">
+                  You need a small amount of {gasAsset(chain)} on {chainLabel} to pay transaction fees.
+                </p>
                 <button className="w-full sm:w-auto px-6 py-3 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 mb-3">
-                  Get ETH
+                  Get {gasAsset(chain)}
                 </button>
                 <button onClick={() => setState('not_connected')} className="block mx-auto text-sm text-gray-500 hover:text-gray-700">
                   Use different wallet
@@ -193,17 +292,18 @@ export default function CheckoutPage() {
               </div>
             )}
 
-            {/* State: Ready for Approval */}
             {state === 'ready_for_approval' && (
               <div className="text-center py-4">
-                <h3 className="text-lg font-semibold text-gray-900 mb-1">Approve USDC spending</h3>
+                <h3 className="text-lg font-semibold text-gray-900 mb-1">Approve {coin.symbol} spending</h3>
                 <p className="text-sm text-gray-500 mb-4">
-                  One-time approval to allow Chain Payments to move your USDC. This is a standard security step.
+                  One-time approval to allow Chain Payments to move your {coin.symbol}. This is a standard security step.
                 </p>
                 <div className="bg-blue-50 border border-blue-200 rounded-lg p-3 mb-4 text-left">
-                  <p className="text-xs text-blue-700">You&apos;ll approve up to {formatUSDC(total)}. This is the maximum that can be spent.</p>
+                  <p className="text-xs text-blue-700">
+                    You&apos;ll approve up to {money(total)} {coin.symbol}. This is the maximum that can be spent.
+                  </p>
                 </div>
-                <p className="text-xs text-gray-400 mb-4">Estimated gas: ~$0.01</p>
+                <p className="text-xs text-gray-400 mb-4">Estimated gas: ~{money(fee)}</p>
                 <button
                   onClick={() => {
                     setState('approval_pending');
@@ -211,12 +311,11 @@ export default function CheckoutPage() {
                   }}
                   className="w-full px-6 py-3 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700"
                 >
-                  Approve USDC
+                  Approve {coin.symbol}
                 </button>
               </div>
             )}
 
-            {/* State: Approval Pending */}
             {state === 'approval_pending' && (
               <div className="text-center py-8">
                 <Loader2 size={32} className="animate-spin mx-auto text-blue-600 mb-4" />
@@ -225,7 +324,6 @@ export default function CheckoutPage() {
               </div>
             )}
 
-            {/* State: Approval Failed */}
             {state === 'approval_failed' && (
               <div className="text-center py-4">
                 <div className="w-12 h-12 rounded-full bg-red-100 flex items-center justify-center mx-auto mb-4">
@@ -242,19 +340,17 @@ export default function CheckoutPage() {
               </div>
             )}
 
-            {/* State: Ready to Pay */}
             {state === 'ready_to_pay' && (
               <div className="py-4">
                 <h3 className="text-lg font-semibold text-gray-900 mb-4 text-center">Complete payment</h3>
                 <div className="bg-gray-50 rounded-lg p-4 space-y-2 mb-6 text-sm">
-                  <div className="flex justify-between"><span className="text-gray-500">Amount</span><span className="font-medium">{formatUSDC(amount)} USDC</span></div>
-                  <div className="flex justify-between"><span className="text-gray-500">Network fee</span><span>~{formatUSDC(fee)}</span></div>
-                  <div className="flex justify-between"><span className="text-gray-500">Total</span><span className="font-semibold">{formatUSDC(total)}</span></div>
-                  <div className="flex justify-between items-center"><span className="text-gray-500">Recipient</span><span className="font-medium">{merchantName}</span></div>
-                  <div className="flex justify-between items-center"><span className="text-gray-500">Network</span><ChainBadge chain={chain} /></div>
+                  <div className="flex justify-between gap-2"><span className="text-gray-500">Amount</span><span className="font-medium tabular-nums">{money(amount)} {coin.symbol}</span></div>
+                  <div className="flex justify-between gap-2"><span className="text-gray-500">Network fee</span><span className="tabular-nums">~{money(fee)}</span></div>
+                  <div className="flex justify-between gap-2"><span className="text-gray-500">Total</span><span className="font-semibold tabular-nums">{money(total)}</span></div>
+                  <div className="flex justify-between items-center gap-2"><span className="text-gray-500">Recipient</span><span className="font-medium">{session.merchantName}</span></div>
+                  <div className="flex justify-between items-center gap-2"><span className="text-gray-500">Network</span><ChainBadge chain={chain} /></div>
                 </div>
 
-                {/* Email for receipt */}
                 <div className="mb-5">
                   <label htmlFor="receipt-email" className="block text-sm font-medium text-gray-700 mb-1.5">
                     Email for receipt <span className="font-normal text-gray-400">(optional)</span>
@@ -265,7 +361,7 @@ export default function CheckoutPage() {
                       id="receipt-email"
                       type="email"
                       value={email}
-                      onChange={e => setEmail(e.target.value)}
+                      onChange={e => setTypedEmail(e.target.value)}
                       onBlur={() => setEmailTouched(true)}
                       placeholder="you@example.com"
                       className="w-full pl-9 pr-3 py-2.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 focus:border-transparent"
@@ -288,12 +384,11 @@ export default function CheckoutPage() {
                   disabled={Boolean(email) && !emailValid}
                   className="w-full px-6 py-3 bg-green-600 text-white text-sm font-semibold rounded-lg hover:bg-green-700 disabled:opacity-50 disabled:cursor-not-allowed"
                 >
-                  Pay {formatUSDC(total)}
+                  Pay {money(total)} {coin.symbol}
                 </button>
               </div>
             )}
 
-            {/* State: Payment Pending */}
             {state === 'payment_pending' && (
               <div className="text-center py-8">
                 <Loader2 size={32} className="animate-spin mx-auto text-blue-600 mb-4" />
@@ -305,19 +400,18 @@ export default function CheckoutPage() {
                     <ExternalLink size={11} />
                   </a>
                 </div>
-                <p className="text-xs text-gray-400 mt-2">~2 seconds on Base</p>
+                <p className="text-xs text-gray-400 mt-2">{estimateTime(chain)} on {chainLabel}</p>
               </div>
             )}
 
-            {/* State: Payment Succeeded */}
             {state === 'payment_succeeded' && (
               <div className="text-center py-4 animate-fade-in">
                 <div className="w-14 h-14 rounded-full bg-green-100 flex items-center justify-center mx-auto mb-4">
                   <Check size={28} className="text-green-600" />
                 </div>
                 <h3 className="text-lg font-semibold text-gray-900 mb-1">Payment successful!</h3>
-                <p className="text-2xl font-bold text-gray-900 mb-3">{formatUSDC(amount)} USDC</p>
-                <p className="text-sm text-gray-500 mb-1">to {merchantName}</p>
+                <p className="text-2xl font-bold text-gray-900 mb-3">{money(amount)} {coin.symbol}</p>
+                <p className="text-sm text-gray-500 mb-1">to {session.merchantName}</p>
                 <div className="flex items-center justify-center gap-2 text-xs text-gray-400 mb-6">
                   <span className="font-mono">{truncateAddress(txHash)}</span>
                   <button onClick={() => navigator.clipboard.writeText(txHash)} className="hover:text-gray-600">
@@ -327,7 +421,7 @@ export default function CheckoutPage() {
                     <ExternalLink size={11} />
                   </a>
                 </div>
-                {/* Receipt delivery */}
+
                 {emailValid ? (
                   <div className="mb-5 bg-green-50 border border-green-200 rounded-lg p-3 flex items-center gap-2.5 text-left">
                     <Mail size={15} className="text-green-600 shrink-0" />
@@ -347,7 +441,7 @@ export default function CheckoutPage() {
                           id="post-pay-email"
                           type="email"
                           value={email}
-                          onChange={e => setEmail(e.target.value)}
+                          onChange={e => setTypedEmail(e.target.value)}
                           placeholder="you@example.com"
                           className="w-full pl-8 pr-3 py-2 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500"
                         />
@@ -379,7 +473,6 @@ export default function CheckoutPage() {
               </div>
             )}
 
-            {/* State: Payment Failed */}
             {state === 'payment_failed' && (
               <div className="text-center py-4">
                 <div className="w-14 h-14 rounded-full bg-red-100 flex items-center justify-center mx-auto mb-4">
@@ -396,7 +489,6 @@ export default function CheckoutPage() {
               </div>
             )}
 
-            {/* Connected wallet indicator */}
             {connectedWallet && state !== 'not_connected' && state !== 'connecting' && state !== 'payment_succeeded' && (
               <div className="mt-4 pt-4 border-t border-gray-100 flex items-center justify-between">
                 <div className="flex items-center gap-2">
@@ -409,7 +501,6 @@ export default function CheckoutPage() {
               </div>
             )}
 
-            {/* Footer */}
             <div className="mt-6 text-center">
               <Link href="/security" className="inline-flex items-center gap-1 text-[10px] text-gray-400 hover:text-blue-500 transition-colors">
                 <ShieldCheck size={10} /> Secured by Chain Payments
