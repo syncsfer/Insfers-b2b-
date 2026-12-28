@@ -7,7 +7,7 @@ import {
 } from 'wagmi';
 import { usdcAbi } from '@/lib/contracts';
 import {
-  CHAIN_IDS, fromTokenUnits, settlementBlocker, toTokenUnits,
+  CHAIN_IDS, EXPECTED_SYMBOL, fromTokenUnits, settlementBlocker, toTokenUnits,
   type SettlementBlocker,
 } from '@/lib/settlement';
 import type { Address } from 'viem';
@@ -82,6 +82,17 @@ export function useSettlement(args: {
     query: { enabled: canRead },
   });
 
+  // Verify the contract is the token we think it is before moving anything.
+  // A mistyped or stale address usually fails this rather than silently
+  // transferring some other asset.
+  const { data: symbol } = useReadContract({
+    abi: usdcAbi,
+    address: tokenAddress ?? undefined,
+    functionName: 'symbol',
+    chainId: targetChainId,
+    query: { enabled: canRead },
+  });
+
   const { data: balance } = useReadContract({
     abi: usdcAbi,
     address: tokenAddress ?? undefined,
@@ -98,6 +109,13 @@ export function useSettlement(args: {
     useWaitForTransactionReceipt({ hash: txHash, chainId: targetChainId });
 
   const tokenDecimals = typeof decimals === 'number' ? decimals : null;
+
+  /**
+   * null while unknown, true/false once the contract has answered. Only a
+   * definite mismatch blocks — an unread symbol just keeps us in `loading`.
+   */
+  const symbolMatches: boolean | null =
+    typeof symbol === 'string' ? symbol.toUpperCase() === EXPECTED_SYMBOL[currency] : null;
 
   /** The amount to send, in the token's own base units. */
   const amountBase = useMemo(() => {
@@ -119,6 +137,7 @@ export function useSettlement(args: {
 
   const phase: SettlementPhase =
     !live ? 'blocked'
+    : symbolMatches === false ? 'blocked'
     : confirmed ? 'settled'
     : writeError || receiptError ? 'failed'
     : confirming ? 'confirming'
@@ -131,8 +150,10 @@ export function useSettlement(args: {
 
   const pay = useCallback(() => {
     // Re-check rather than trusting the rendered phase: this is the last
-    // moment before funds move.
+    // moment before funds move, and the symbol check is the one guard against
+    // a well-formed address that is simply the wrong contract.
     if (!tokenAddress || amountBase === null || !merchantAddress) return;
+    if (symbolMatches !== true) return;
     reset();
     writeContract({
       abi: usdcAbi,
@@ -141,11 +162,11 @@ export function useSettlement(args: {
       args: [merchantAddress as Address, amountBase],
       chainId: targetChainId,
     });
-  }, [tokenAddress, amountBase, merchantAddress, targetChainId, writeContract, reset]);
+  }, [tokenAddress, amountBase, merchantAddress, targetChainId, writeContract, reset, symbolMatches]);
 
   return {
     phase,
-    blocker,
+    blocker: symbolMatches === false ? 'token_mismatch' : blocker,
     balanceMinor,
     txHash: txHash ?? null,
     error: (writeError ?? receiptError)?.message?.split('\n')[0] ?? null,

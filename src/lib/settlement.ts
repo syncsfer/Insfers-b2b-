@@ -12,13 +12,61 @@ import type { Address } from 'viem';
  * contract nobody controls, and that is unrecoverable.
  */
 
-/** App chain name → EVM chain id. */
-export const CHAIN_IDS: Record<Chain, number> = {
+/**
+ * Which set of networks this deployment settles on.
+ *
+ * Testnet is the default: a wrong address or a mistaken transfer costs
+ * nothing there, so it is the only sensible place to exercise the signing and
+ * broadcast path for the first time. Choosing mainnet is deliberate.
+ */
+export const CHAIN_ENV: 'testnet' | 'mainnet' =
+  process.env.NEXT_PUBLIC_CHAIN_ENV === 'mainnet' ? 'mainnet' : 'testnet';
+
+export const IS_TESTNET = CHAIN_ENV === 'testnet';
+
+const MAINNET_CHAIN_IDS: Record<Chain, number> = {
   base: 8453,
   ethereum: 1,
   polygon: 137,
   arbitrum: 42161,
   optimism: 10,
+};
+
+/** The matching test network for each chain the product offers. */
+const TESTNET_CHAIN_IDS: Record<Chain, number> = {
+  base: 84532,         // Base Sepolia
+  ethereum: 11155111,  // Ethereum Sepolia
+  polygon: 80002,      // Polygon Amoy
+  arbitrum: 421614,    // Arbitrum Sepolia
+  optimism: 11155420,  // OP Sepolia
+};
+
+/** App chain name → EVM chain id, for whichever environment is selected. */
+export const CHAIN_IDS: Record<Chain, number> =
+  IS_TESTNET ? TESTNET_CHAIN_IDS : MAINNET_CHAIN_IDS;
+
+/** Human label for the network a payer is actually on. */
+export const TESTNET_LABELS: Record<Chain, string> = {
+  base: 'Base Sepolia',
+  ethereum: 'Ethereum Sepolia',
+  polygon: 'Polygon Amoy',
+  arbitrum: 'Arbitrum Sepolia',
+  optimism: 'OP Sepolia',
+};
+
+/** Where a payer gets test funds, shown when their balance is short. */
+export const FAUCETS: { name: string; url: string }[] = [
+  { name: 'Circle USDC faucet (all testnets)', url: 'https://faucet.circle.com' },
+  { name: 'Base Sepolia ETH', url: 'https://portal.cdp.coinbase.com/products/faucet' },
+  { name: 'Ethereum Sepolia ETH', url: 'https://sepoliafaucet.com' },
+];
+
+/** The symbol a token contract must report before we will move funds through it. */
+export const EXPECTED_SYMBOL: Record<Currency, string> = {
+  USDC: 'USDC',
+  EURC: 'EURC',
+  JPYC: 'JPYC',
+  HTGC: 'HTGC',
 };
 
 export const CHAIN_BY_ID: Record<number, Chain> = Object.fromEntries(
@@ -64,7 +112,8 @@ export function isRealAddress(value: string | null | undefined): value is Addres
 export type SettlementBlocker =
   | 'disabled'
   | 'token_unconfigured'
-  | 'merchant_address_missing';
+  | 'merchant_address_missing'
+  | 'token_mismatch';
 
 export const BLOCKER_COPY: Record<SettlementBlocker, string> = {
   disabled:
@@ -73,6 +122,8 @@ export const BLOCKER_COPY: Record<SettlementBlocker, string> = {
     'No token contract is configured for this currency on this network, so funds cannot be moved.',
   merchant_address_missing:
     'This merchant has no settlement address configured, so there is nowhere to send funds.',
+  token_mismatch:
+    'The configured contract does not report the expected token, so it will not be used.',
 };
 
 /**

@@ -4,6 +4,7 @@ import { AlertTriangle, Check, Copy, ExternalLink, Loader2, X, Wallet } from 'lu
 import { ChainBadge } from '@/components/ui/chain-badge';
 import { formatAmount, getCoin } from '@/lib/currencies';
 import { truncateAddress, getExplorerUrl } from '@/lib/utils';
+import { IS_TESTNET, TESTNET_LABELS, FAUCETS } from '@/lib/settlement';
 import type { Settlement } from '@/hooks/use-settlement';
 import type { Chain, Currency } from '@/types';
 
@@ -27,8 +28,18 @@ export function LiveSettlement({
 }) {
   const coin = getCoin(currency);
   const money = (minor: number) => `${formatAmount(minor, coin.symbol)} ${coin.symbol}`;
-  const chainLabel = chain.charAt(0).toUpperCase() + chain.slice(1);
+  // On a testnet, name the actual network — "Base" would be misleading when
+  // the funds are moving on Base Sepolia.
+  const chainLabel = IS_TESTNET
+    ? TESTNET_LABELS[chain]
+    : chain.charAt(0).toUpperCase() + chain.slice(1);
   const { phase } = settlement;
+
+  const testnetNote = IS_TESTNET ? (
+    <p className="mt-4 text-[11px] text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
+      Test network — these are test funds with no real value.
+    </p>
+  ) : null;
 
   if (phase === 'disconnected' || phase === 'connecting') {
     return (
@@ -62,6 +73,7 @@ export function LiveSettlement({
             ))}
           </div>
         )}
+        {testnetNote}
       </div>
     );
   }
@@ -110,6 +122,25 @@ export function LiveSettlement({
         </p>
         {short !== null && short > 0 && (
           <p className="text-sm text-gray-500 mb-6">Short by {money(short)}.</p>
+        )}
+        {IS_TESTNET && (
+          <div className="mb-5 rounded-lg border border-gray-200 bg-gray-50 p-3 text-left">
+            <p className="text-[12px] font-medium text-gray-700 mb-1.5">Get test funds</p>
+            <ul className="space-y-1">
+              {FAUCETS.map(f => (
+                <li key={f.url}>
+                  <a
+                    href={f.url}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="text-[12px] text-blue-600 hover:underline"
+                  >
+                    {f.name}
+                  </a>
+                </li>
+              ))}
+            </ul>
+          </div>
         )}
         <button onClick={settlement.disconnect} className="block mx-auto text-sm text-gray-500 hover:text-gray-700">
           Use a different wallet

@@ -1189,6 +1189,60 @@ export const CONTRACT_ADDRESSES: Record<number, ContractAddresses> = {
     payouts: ZERO_ADDRESS,
     usdc: '0x0b2C639c533813f4Aa9D7837CAf62653d097Ff85' as Address, // Optimism native USDC
   },
+
+  // ── Testnets ────────────────────────────────────────────────────────────
+  // USDC addresses as published by Circle at
+  // developers.circle.com/stablecoins/usdc-contract-addresses.
+  // Verified against that page; the same reading reproduced all five mainnet
+  // addresses above exactly, which is the cross-check behind trusting these.
+  // Settlement additionally verifies symbol() and decimals() on-chain before
+  // moving anything, so a wrong entry here fails closed rather than silently.
+
+  // Base Sepolia
+  84532: {
+    chainPayments: ZERO_ADDRESS,
+    claimableRefund: ZERO_ADDRESS,
+    subscriptions: ZERO_ADDRESS,
+    connectSplits: ZERO_ADDRESS,
+    payouts: ZERO_ADDRESS,
+    usdc: '0x036CbD53842c5426634e7929541eC2318f3dCF7e' as Address,
+  },
+  // Ethereum Sepolia
+  11155111: {
+    chainPayments: ZERO_ADDRESS,
+    claimableRefund: ZERO_ADDRESS,
+    subscriptions: ZERO_ADDRESS,
+    connectSplits: ZERO_ADDRESS,
+    payouts: ZERO_ADDRESS,
+    usdc: '0x1c7D4B196Cb0C7B01d743Fbc6116a902379C7238' as Address,
+  },
+  // Polygon Amoy
+  80002: {
+    chainPayments: ZERO_ADDRESS,
+    claimableRefund: ZERO_ADDRESS,
+    subscriptions: ZERO_ADDRESS,
+    connectSplits: ZERO_ADDRESS,
+    payouts: ZERO_ADDRESS,
+    usdc: '0x41E94Eb019C0762f9Bfcf9Fb1E58725BfB0e7582' as Address,
+  },
+  // Arbitrum Sepolia
+  421614: {
+    chainPayments: ZERO_ADDRESS,
+    claimableRefund: ZERO_ADDRESS,
+    subscriptions: ZERO_ADDRESS,
+    connectSplits: ZERO_ADDRESS,
+    payouts: ZERO_ADDRESS,
+    usdc: '0x75faf114eafb1BDbe2F0316DF893fd58CE46AA4d' as Address,
+  },
+  // OP Sepolia
+  11155420: {
+    chainPayments: ZERO_ADDRESS,
+    claimableRefund: ZERO_ADDRESS,
+    subscriptions: ZERO_ADDRESS,
+    connectSplits: ZERO_ADDRESS,
+    payouts: ZERO_ADDRESS,
+    usdc: '0x5fd84259d66Cd46123540766Be93DFE6D43130D7' as Address,
+  },
 } as const;
 
 // ===========================================================================

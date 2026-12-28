@@ -1,5 +1,8 @@
 import { http, createConfig } from 'wagmi';
-import { base, mainnet, polygon, arbitrum, optimism } from 'wagmi/chains';
+import {
+  base, mainnet, polygon, arbitrum, optimism,
+  baseSepolia, sepolia, polygonAmoy, arbitrumSepolia, optimismSepolia,
+} from 'wagmi/chains';
 import { defineChain } from 'viem';
 
 // ---------------------------------------------------------------------------
@@ -40,7 +43,13 @@ export const arcTestnet = defineChain({
 // ---------------------------------------------------------------------------
 
 export const config = createConfig({
-  chains: [arcTestnet, base, mainnet, polygon, arbitrum, optimism],
+  // Both mainnets and testnets are registered so a wallet can be switched to
+  // whichever NEXT_PUBLIC_CHAIN_ENV selects without rebuilding the config.
+  chains: [
+    arcTestnet,
+    base, mainnet, polygon, arbitrum, optimism,
+    baseSepolia, sepolia, polygonAmoy, arbitrumSepolia, optimismSepolia,
+  ],
   transports: {
     [arcTestnet.id]: http('https://rpc.testnet.arc.network'),
     [base.id]: http(),
@@ -48,6 +57,11 @@ export const config = createConfig({
     [polygon.id]: http(),
     [arbitrum.id]: http(),
     [optimism.id]: http(),
+    [baseSepolia.id]: http(),
+    [sepolia.id]: http(),
+    [polygonAmoy.id]: http(),
+    [arbitrumSepolia.id]: http(),
+    [optimismSepolia.id]: http(),
   },
 });
 
@@ -96,3 +110,4 @@ export const SUPPORTED_CHAINS = [
 
 // Re-export chain objects for convenient access
 export { base, mainnet, polygon, arbitrum, optimism };
+export { baseSepolia, sepolia, polygonAmoy, arbitrumSepolia, optimismSepolia };
