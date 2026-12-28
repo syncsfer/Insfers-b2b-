@@ -157,9 +157,13 @@ export function tokenAddressFor(currency: Currency, chain: Chain): string | null
   return isEvmAddress(configured) ? configured : null;
 }
 
-/** Well-formed, checksum-valid if mixed case, and not the zero address. */
+/**
+ * Well-formed, checksum-valid if mixed case, and not one digit repeated. The
+ * last rule covers the zero address and the 0x7777… demo wallet, which earlier
+ * versions of onboarding could save as a merchant's own.
+ */
 export function isEvmAddress(value: string | null | undefined): value is Address {
-  return !!value && isAddress(value) && !/^0x0{40}$/i.test(value);
+  return !!value && isAddress(value) && !/^0x([0-9a-f])\1{39}$/i.test(value);
 }
 
 /**

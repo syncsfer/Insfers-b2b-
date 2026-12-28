@@ -69,12 +69,13 @@ export default function PaymentLinksPage() {
     });
   };
 
+  // Amounts are stored in the currency's minor units: cents for USDC, whole yen
+  // for JPYC, so the multiplier comes from the coin, not a fixed 100.
+  const parsed = amount.trim() === '' ? null : Math.round(parseFloat(amount) * coin.minorUnits);
+  const amountOk = parsed === null || (Number.isSafeInteger(parsed) && parsed > 0);
+
   const handleCreate = () => {
     const id = newId('pl');
-    // Amounts are stored in the currency's minor units — cents for USDC, whole
-    // yen for JPYC — so the multiplier comes from the coin, not a fixed 100.
-    const parsed = amount.trim() === '' ? null : Math.round(parseFloat(amount) * coin.minorUnits);
-
     const link: PaymentLink = {
       id,
       name,
@@ -229,7 +230,7 @@ export default function PaymentLinksPage() {
               <button onClick={closeCreate} className="px-4 py-2 text-sm font-medium text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50">Cancel</button>
               <button
                 onClick={handleCreate}
-                disabled={!name || effectiveChains.length === 0 || !evmOk || !solanaOk}
+                disabled={!name || !amountOk || effectiveChains.length === 0 || !evmOk || !solanaOk}
                 className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50"
               >
                 Create link
@@ -291,6 +292,8 @@ export default function PaymentLinksPage() {
                 </span>
               </div>
             </div>
+
+            {!amountOk && <p className="-mt-2 text-[12px] text-red-600">Enter an amount above zero.</p>}
 
             <div>
               <label className="text-sm font-medium text-gray-700">Accepted Networks</label>

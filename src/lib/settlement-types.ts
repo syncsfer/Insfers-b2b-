@@ -35,5 +35,7 @@ export interface Settlement {
   pay: () => void;
   /** Re-read after `unreachable`, `insufficient` or `no_gas`. */
   retry: () => void;
+  /** Look up the broadcast transaction again. Never sends anything. */
+  checkAgain: () => void;
   address: string | undefined;
 }

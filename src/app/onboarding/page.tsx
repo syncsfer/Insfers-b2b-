@@ -12,6 +12,8 @@ import { ChainBadge } from '@/components/ui/chain-badge';
 import { CoinMark } from '@/components/ui/coin-badge';
 import { useToast } from '@/components/ui/toast';
 import { STABLECOIN_LIST, STABLECOINS, formatAmount } from '@/lib/currencies';
+import { useConnect, useConnectors } from 'wagmi';
+import { isEvmAddress } from '@/lib/settlement';
 import { useCurrencySettings, networksFor } from '@/lib/currency-settings';
 import { truncateAddress, getExplorerUrl } from '@/lib/utils';
 import {
@@ -30,6 +32,8 @@ export default function OnboardingPage() {
   const router = useRouter();
   const { toast } = useToast();
   const { state, patch, completeStep } = useOnboarding();
+  const connectors = useConnectors();
+  const { mutateAsync: connectAsync } = useConnect();
   // Accepted currencies live in one place, shared with Settings — see
   // `currency-settings.ts`. Onboarding is just the first time they are set.
   const { settings: currencySettings, patch: patchCurrencies } = useCurrencySettings();
@@ -47,7 +51,7 @@ export default function OnboardingPage() {
   const isLast = stepIndex === ONBOARDING_STEPS.length - 1;
   const ready = isReadyForPayments(state);
 
-  const walletValid = /^0x[a-fA-F0-9]{40}$/.test(state.walletAddress);
+  const walletValid = isEvmAddress(state.walletAddress);
 
   /** Networks available given the currencies chosen — the same rule the app uses. */
   const availableNetworks = useMemo(() => {
@@ -116,6 +120,17 @@ export default function OnboardingPage() {
       setCreatingWallet(false);
       toast('Wallet created');
     }, 1800);
+  };
+
+  /** Reads the address from the merchant's actual wallet. */
+  const connectOwnWallet = async () => {
+    const connector = connectors.find(c => c.id !== 'injected') ?? connectors[0];
+    try {
+      const { accounts } = await connectAsync({ connector });
+      patch({ walletAddress: accounts[0] });
+    } catch {
+      toast('No wallet connected. Paste your address instead.');
+    }
   };
 
   const chooseMode = (mode: WalletMode) => {
@@ -321,13 +336,14 @@ export default function OnboardingPage() {
               {/* Managed wallet ready */}
               {state.walletMode === 'managed' && !creatingWallet && walletValid && (
                 <div>
-                  <div className="rounded-xl border border-green-200 bg-green-50/70 p-5">
+                  <div className="rounded-xl border border-amber-200 bg-amber-50/70 p-5">
                     <div className="flex items-start gap-3">
-                      <Check size={18} className="mt-0.5 shrink-0 text-green-600" />
+                      <AlertTriangle size={18} className="mt-0.5 shrink-0 text-amber-600" />
                       <div className="min-w-0 flex-1">
-                        <p className="text-sm font-semibold text-green-900">Your wallet is ready</p>
-                        <p className="mt-1 text-[13px] leading-relaxed text-green-800">
-                          Payments will settle here. You can add more wallets later from Settings.
+                        <p className="text-sm font-semibold text-amber-900">Placeholder wallet: do not send funds here</p>
+                        <p className="mt-1 text-[13px] leading-relaxed text-amber-900">
+                          Managed wallets are not live yet, so nobody holds a key to this address. Checkout
+                          will not pay into it. Connect your own wallet to receive payments.
                         </p>
                         <div className="mt-3 flex items-center gap-2 rounded-lg border border-green-200 bg-white px-3 py-2">
                           <span className="min-w-0 flex-1 truncate font-mono text-[12.5px] text-gray-800">
@@ -416,7 +432,7 @@ export default function OnboardingPage() {
                   )}
 
                   <button
-                    onClick={() => patch({ walletAddress: '0x7777777777777777777777777777777777777777' })}
+                    onClick={connectOwnWallet}
                     className="mt-3 inline-flex items-center gap-2 rounded-lg border border-gray-200 px-3 py-2 text-[13px] font-medium text-gray-700 transition-colors hover:border-gray-300 hover:bg-gray-50"
                   >
                     <Wallet size={14} /> Connect a wallet

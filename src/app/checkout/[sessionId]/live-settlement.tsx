@@ -13,6 +13,7 @@ import { useSettlement } from '@/hooks/use-settlement';
 import { useSolanaSettlement } from '@/hooks/use-solana-settlement';
 import { StepIndicator } from './step-indicator';
 import type { CheckoutSession } from '@/lib/checkout-session';
+import type { PaymentAttempt } from '@/lib/payment-attempt';
 import type { Settlement } from '@/lib/settlement-types';
 import type { Chain, Currency } from '@/types';
 
@@ -21,6 +22,9 @@ interface LivePaymentProps {
   chain: Chain;
   /** Raised while a transfer is in flight or done, so the network stays put. */
   onLockChange: (locked: boolean) => void;
+  resume: PaymentAttempt | null;
+  onAttempt: (attempt: PaymentAttempt | null) => void;
+  onPayAgain: () => void;
 }
 
 /** A real payment on whichever kind of network the payer picked. */
@@ -28,22 +32,25 @@ export function LivePayment(props: LivePaymentProps) {
   return props.chain === 'solana' ? <SolanaPayment {...props} /> : <EvmPayment {...props} />;
 }
 
-function EvmPayment({ session, chain, onLockChange }: LivePaymentProps) {
+function EvmPayment(props: LivePaymentProps) {
+  const { session, chain, resume, onAttempt } = props;
   const settlement = useSettlement({
     amountMinor: session.amount, currency: session.currency,
-    chain: chain as EvmChain, payout: session.payout,
+    chain: chain as EvmChain, payout: session.payout, resume, onAttempt,
   });
-  return <LiveFlow {...{ session, chain, onLockChange, settlement }} />;
+  return <LiveFlow {...props} settlement={settlement} />;
 }
 
-function SolanaPayment({ session, chain, onLockChange }: LivePaymentProps) {
+function SolanaPayment(props: LivePaymentProps) {
+  const { session, resume, onAttempt } = props;
   const settlement = useSolanaSettlement({
     enabled: true, amountMinor: session.amount, currency: session.currency, payout: session.payout,
+    resume, onAttempt,
   });
-  return <LiveFlow {...{ session, chain, onLockChange, settlement }} />;
+  return <LiveFlow {...props} settlement={settlement} />;
 }
 
-function LiveFlow({ session, chain, onLockChange, settlement }: LivePaymentProps & { settlement: Settlement }) {
+function LiveFlow({ session, chain, onLockChange, onPayAgain, settlement }: LivePaymentProps & { settlement: Settlement }) {
   const { phase } = settlement;
   const locked = phase === 'signing' || phase === 'confirming' || phase === 'settled' || settlement.uncertain;
   useEffect(() => { onLockChange(locked); }, [locked, onLockChange]);
@@ -59,6 +66,11 @@ function LiveFlow({ session, chain, onLockChange, settlement }: LivePaymentProps
         chain={chain}
         merchantName={session.merchantName}
       />
+      {phase === 'settled' && (
+        <button onClick={onPayAgain} className="block mx-auto text-xs text-gray-400 hover:text-gray-600">
+          Make another payment
+        </button>
+      )}
       {settlement.address && !locked && (
         <div className="mt-4 pt-4 border-t border-gray-100 flex items-center justify-between">
           <span className="text-xs font-mono text-gray-400">{truncateAddress(settlement.address)}</span>
@@ -340,6 +352,11 @@ function LiveSettlement({
         <a href={explorerTxUrl(chain, settlement.txHash)} target="_blank" rel="noopener noreferrer" className="mb-4 inline-flex items-center gap-1.5 text-sm font-medium text-blue-600 hover:underline">
           View transaction <ExternalLink size={13} />
         </a>
+      )}
+      {settlement.uncertain && (
+        <button onClick={settlement.checkAgain} className="block mx-auto px-6 py-3 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700">
+          Check again
+        </button>
       )}
       {!settlement.uncertain && (
         <button onClick={settlement.pay} className="block mx-auto px-6 py-3 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700">

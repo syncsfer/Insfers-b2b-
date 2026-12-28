@@ -1,6 +1,6 @@
 'use client';
 
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useEffectEvent, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useConnection, useWallet } from '@solana/wallet-adapter-react';
 import { WalletReadyState, type WalletName } from '@solana/wallet-adapter-base';
@@ -15,6 +15,7 @@ import {
   fromTokenUnits, payoutFor, settlementBlocker, tokenAddressFor, toTokenUnits,
 } from '@/lib/settlement';
 import type { Settlement, SettlementPhase } from '@/lib/settlement-types';
+import type { PaymentAttempt } from '@/lib/payment-attempt';
 import type { Currency, PayoutAddresses } from '@/types';
 
 const READ_TIMEOUT_MS = 15_000;
@@ -126,12 +127,15 @@ async function follow(
  * transaction creates their token account, and the payer covers its rent.
  */
 export function useSolanaSettlement({
-  enabled, amountMinor, currency, payout,
+  enabled, amountMinor, currency, payout, resume, onAttempt,
 }: {
   enabled: boolean;
   amountMinor: number;
   currency: Currency;
   payout: PayoutAddresses | null | undefined;
+  /** A payment already broadcast for this session, to pick up again. */
+  resume: PaymentAttempt | null;
+  onAttempt: (attempt: PaymentAttempt | null) => void;
 }): Settlement {
   const { connection } = useConnection();
   const {
@@ -145,9 +149,12 @@ export function useSolanaSettlement({
   const live = enabled && blocker === null && !!mintAddress && !!recipient;
   const owner = publicKey?.toBase58();
 
-  const [tx, setTx] = useState<TxState>(IDLE);
+  const [tx, setTx] = useState<TxState>(() => !resume ? IDLE
+    : { step: resume.settled ? 'settled' : 'confirming', hash: resume.hash, error: null });
   const inFlight = useRef(false);
-  const unresolved = useRef<Unresolved | null>(null);
+  const unresolved = useRef<Unresolved | null>(resume && !resume.settled
+    ? { signature: resume.hash, lastValidBlockHeight: resume.lastValidBlockHeight ?? 0 }
+    : null);
   const mounted = useRef(true);
   useEffect(() => {
     mounted.current = true;
@@ -199,7 +206,8 @@ export function useSolanaSettlement({
   const mismatch = data === null || (!!data && amountBase === null);
 
   const phase: SettlementPhase =
-    !live || (mismatch && tx.step === 'idle') ? 'blocked'
+    tx.step === 'settled' ? 'settled'
+    : !live || (mismatch && tx.step === 'idle') ? 'blocked'
     : tx.step !== 'idle' ? tx.step
     : !owner ? (connecting ? 'connecting' : 'disconnected')
     : isError && !data ? 'unreachable'
@@ -208,34 +216,46 @@ export function useSolanaSettlement({
     : data.lamports < data.lamportsNeeded ? 'no_gas'
     : 'ready';
 
+  const fail = (error: string, hash: string | null = null, uncertain = false) =>
+    setTx({ step: 'failed', hash, error, uncertain });
+
+  /** Follows a broadcast transaction to its outcome and records it. */
+  const watch = async (sent: Unresolved, raw: Uint8Array | null) => {
+    let outcome = await follow(connection, sent, raw, () => mounted.current);
+    if (outcome === 'expired') {
+      // An RPC node can lag, so confirm expiry before letting them pay again.
+      await sleep(5_000);
+      outcome = await follow(connection, sent, null, () => mounted.current);
+    }
+    if (!mounted.current) return;
+    const hash = sent.signature;
+    if (outcome === 'unknown') {
+      return fail(`The payment was sent but the network stopped answering, so its result is unknown. ${CHECK_EXPLORER}`, hash, true);
+    }
+    unresolved.current = null;
+    onAttempt(outcome === 'settled' ? { chain: 'solana', hash, settled: true } : null);
+    if (outcome === 'settled') setTx({ step: 'settled', hash, error: null });
+    else if (outcome === 'reverted') {
+      fail('The network rejected this transaction, so the payment was not made. Only the network fee was charged.', hash);
+    } else fail('The transaction expired before the network accepted it, so nothing was sent. You can pay again.');
+  };
+
+  const checkAgain = () => {
+    const sent = unresolved.current;
+    if (!sent || inFlight.current) return;
+    inFlight.current = true;
+    setTx({ step: 'confirming', hash: sent.signature, error: null });
+    void watch(sent, null).finally(() => { inFlight.current = false; });
+  };
+
+  // Pick a payment sent before a reload back up, once, on arrival.
+  const resumeOnce = useEffectEvent(() => {
+    if (unresolved.current) void watch(unresolved.current, null);
+  });
+  useEffect(() => { resumeOnce(); }, []);
+
   const send = async () => {
     const payer = publicKey!;
-    const fail = (error: string, hash: string | null = null, uncertain = false) =>
-      setTx({ step: 'failed', hash, error, uncertain });
-
-    const conclude = (outcome: Outcome, signature: string) => {
-      if (outcome === 'settled') {
-        unresolved.current = null;
-        setTx({ step: 'settled', hash: signature, error: null });
-      } else if (outcome === 'reverted') {
-        unresolved.current = null;
-        fail('The network rejected this transaction, so the payment was not made. Only the network fee was charged.', signature);
-      } else if (outcome === 'expired') {
-        fail(`This transaction was not confirmed in time. ${CHECK_EXPLORER}`, signature, true);
-      } else {
-        fail(`The payment was sent but the network stopped answering, so its result is unknown. ${CHECK_EXPLORER}`, signature, true);
-      }
-    };
-
-    // An earlier attempt may still have gone through. Settle that question
-    // before asking for another signature.
-    const earlier = unresolved.current;
-    if (earlier) {
-      setTx({ step: 'confirming', hash: earlier.signature, error: null });
-      const outcome = await follow(connection, earlier, null, () => mounted.current);
-      if (outcome !== 'expired') return conclude(outcome, earlier.signature);
-      unresolved.current = null;
-    }
 
     setTx({ step: 'signing', hash: null, error: null });
 
@@ -280,6 +300,10 @@ export function useSolanaSettlement({
     }
 
     unresolved.current = pending;
+    onAttempt({
+      chain: 'solana', hash: pending.signature, settled: false,
+      lastValidBlockHeight: pending.lastValidBlockHeight,
+    });
     if (raw) {
       try {
         await withTimeout(connection.sendRawTransaction(raw, { preflightCommitment: 'confirmed' }));
@@ -287,6 +311,7 @@ export function useSolanaSettlement({
         if (error instanceof SendTransactionError) {
           // Refused at preflight, so it was never broadcast.
           unresolved.current = null;
+          onAttempt(null);
           return fail(/blockhash not found/i.test(error.message)
             ? 'The approval took too long and expired. Nothing was sent, so you can try again.'
             : 'The network refused this payment and it was not sent. Try again.');
@@ -297,14 +322,14 @@ export function useSolanaSettlement({
     }
 
     setTx({ step: 'confirming', hash: pending.signature, error: null });
-    conclude(await follow(connection, pending, raw, () => mounted.current), pending.signature);
+    await watch(pending, raw);
   };
 
   const pay = () => {
-    if (inFlight.current || tx.step === 'settled') return;
+    if (inFlight.current || tx.step === 'settled' || unresolved.current) return;
     if (!live || !publicKey || !data || amountBase === null) return;
     // A retry skips the `ready` phase, so re-check funds here.
-    if (!unresolved.current && (data.balance < amountBase || data.lamports < data.lamportsNeeded)) {
+    if (data.balance < amountBase || data.lamports < data.lamportsNeeded) {
       setTx(IDLE);
       return;
     }
@@ -349,6 +374,7 @@ export function useSolanaSettlement({
     switchNetwork: useCallback(() => {}, []),
     pay,
     retry: useCallback(() => { void refetch(); }, [refetch]),
+    checkAgain,
     address: owner,
   };
 }

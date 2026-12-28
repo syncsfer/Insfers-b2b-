@@ -1,6 +1,6 @@
 'use client';
 
-import { use, useState } from 'react';
+import { use, useCallback, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
@@ -13,6 +13,7 @@ import { formatAmount, getCoin } from '@/lib/currencies';
 import { estimateFee, estimateTime, gasAsset } from '@/lib/network-fees';
 import { useCheckoutSession, PROBLEM_COPY, type CheckoutSession } from '@/lib/checkout-session';
 import { settlementBlocker, networkLabel, payoutFor, BLOCKER_COPY } from '@/lib/settlement';
+import { loadAttempt, saveAttempt, type PaymentAttempt } from '@/lib/payment-attempt';
 import { useMounted } from '@/hooks/use-mounted';
 import { StepIndicator } from './step-indicator';
 import { LivePayment } from './live-settlement';
@@ -88,9 +89,14 @@ function CheckoutView({ session }: { session: CheckoutSession }) {
   const [typedEmail, setTypedEmail] = useState<string | null>(null);
   const [emailTouched, setEmailTouched] = useState(false);
   // The payer already chose a network on the link page; keep it.
-  const [pickedChain, setPickedChain] = useState<Chain | null>(useSearchParams().get('chain') as Chain | null);
+  const requested = useSearchParams().get('chain') as Chain | null;
+  // A payment already sent for this session, picked back up after a reload.
+  const [resume, setResume] = useState(() => loadAttempt(session.id));
+  const [pickedChain, setPickedChain] = useState<Chain | null>(resume?.chain ?? requested);
   // Set while a real transfer is in flight, so the network cannot change under it.
   const [locked, setLocked] = useState(false);
+  const [round, setRound] = useState(0);
+  const onAttempt = useCallback((a: PaymentAttempt | null) => saveAttempt(session.id, a), [session.id]);
 
   const coin = getCoin(session.currency);
   const chain: Chain = pickedChain && session.chains.includes(pickedChain)
@@ -217,7 +223,15 @@ function CheckoutView({ session }: { session: CheckoutSession }) {
             {!blocker && (
               // Keyed by chain so nothing from one network's attempt carries over.
               <LivePayment
-                key={chain}
+                key={`${chain}-${round}`}
+                resume={resume?.chain === chain ? resume : null}
+                onAttempt={onAttempt}
+                onPayAgain={() => {
+                  saveAttempt(session.id, null);
+                  setResume(null);
+                  setLocked(false);
+                  setRound(n => n + 1);
+                }}
                 session={session}
                 chain={chain}
                 onLockChange={setLocked}

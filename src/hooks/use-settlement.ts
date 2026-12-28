@@ -1,19 +1,22 @@
 'use client';
 
-import { useCallback, useMemo, useRef } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   useAccount, useBalance, useConfig, useConnect, useDisconnect,
-  useSwitchChain, useWaitForTransactionReceipt, useWriteContract,
+  useSwitchChain, useWriteContract,
 } from 'wagmi';
-import { readContract } from 'wagmi/actions';
+import { getPublicClient, readContract } from 'wagmi/actions';
 import { useQuery } from '@tanstack/react-query';
-import { BaseError, UserRejectedRequestError, type Address } from 'viem';
+import {
+  BaseError, UserRejectedRequestError, isAddressEqual, parseEventLogs, type Address, type Hash,
+} from 'viem';
 import { usdcAbi } from '@/lib/contracts';
 import {
   CHAIN_IDS, EXPECTED_SYMBOL, fromTokenUnits, networkLabel, payoutFor,
   settlementBlocker, tokenAddressFor, toTokenUnits, type EvmChain,
 } from '@/lib/settlement';
 import type { Settlement, SettlementPhase } from '@/lib/settlement-types';
+import type { PaymentAttempt } from '@/lib/payment-attempt';
 import type { Currency, PayoutAddresses } from '@/types';
 
 /**
@@ -28,8 +31,11 @@ export function useSettlement(args: {
   currency: Currency;
   chain: EvmChain;
   payout: PayoutAddresses;
+  /** A payment already broadcast for this session, to pick up again. */
+  resume: PaymentAttempt | null;
+  onAttempt: (attempt: PaymentAttempt | null) => void;
 }): Settlement {
-  const { amountMinor, currency, chain, payout } = args;
+  const { amountMinor, currency, chain, payout, resume, onAttempt } = args;
 
   const blocker = settlementBlocker({ currency, chain, payout });
   const chainId = CHAIN_IDS[chain];
@@ -65,11 +71,31 @@ export function useSettlement(args: {
   });
   const native = useBalance({ address, chainId, query: { enabled, staleTime: 0 } });
 
-  const {
-    mutate: writeContract, data: txHash, isPending: signing, error: writeError, reset,
-  } = useWriteContract();
-  const receipt = useWaitForTransactionReceipt({
-    hash: txHash, chainId, timeout: 180_000,
+  const { mutate: writeContract, isPending: signing, error: writeError, reset } = useWriteContract();
+
+  const [attempt, setAttempt] = useState<PaymentAttempt | null>(resume);
+
+  // Decides from the receipt whether the merchant was paid. A mined transaction
+  // is not proof: the payer can replace or cancel it from their wallet, and
+  // viem then returns the receipt of whatever took its place.
+  const outcome = useQuery({
+    queryKey: ['settlement-receipt', chainId, attempt?.hash],
+    enabled: !!attempt && !attempt.settled,
+    retry: false,
+    staleTime: Infinity,
+    queryFn: async (): Promise<{ paid: boolean; hash: string; reverted: boolean }> => {
+      const found = await getPublicClient(config, { chainId })!.waitForTransactionReceipt({
+        hash: attempt!.hash as Hash, timeout: 180_000,
+      });
+      const hash = found.transactionHash;
+      const paid = found.status === 'success'
+        && parseEventLogs({ abi: usdcAbi, eventName: 'Transfer', logs: found.logs }).some(log =>
+          isAddressEqual(log.address, token!)
+          && isAddressEqual(log.args.to, recipient!)
+          && log.args.value === BigInt(attempt!.units ?? '-1'));
+      onAttempt(paid ? { ...attempt!, hash, settled: true } : null);
+      return { paid, hash, reverted: found.status === 'reverted' };
+    },
   });
 
   const [decimals, symbol, balance] = reads.data ?? [];
@@ -80,11 +106,13 @@ export function useSettlement(args: {
     try { return toTokenUnits(amountMinor, currency, decimals); } catch { return null; }
   }, [amountMinor, currency, decimals]);
 
+  const settled = attempt?.settled || outcome.data?.paid;
+
   const phase: SettlementPhase =
-    blocker || mismatch ? 'blocked'
-    : receipt.isSuccess ? 'settled'
-    : writeError || receipt.error ? 'failed'
-    : txHash ? 'confirming'
+    settled ? 'settled'
+    : blocker || mismatch ? 'blocked'
+    : outcome.isFetching ? 'confirming'
+    : outcome.data || outcome.error || writeError ? 'failed'
     : signing ? 'signing'
     : !isConnected ? (connecting ? 'connecting' : 'disconnected')
     : reads.error || native.error ? 'unreachable'
@@ -99,25 +127,33 @@ export function useSettlement(args: {
 
   const pay = useCallback(() => {
     if (inFlight.current || phase !== 'ready' && phase !== 'failed') return;
+    // Never send a second transfer while the first is unaccounted for.
+    if (outcome.error) return;
     if (!token || !recipient || amountBase === null || mismatch) return;
     inFlight.current = true;
     reset();
+    setAttempt(null);
     writeContract(
       { abi: usdcAbi, address: token, functionName: 'transfer', args: [recipient, amountBase], chainId },
-      { onSettled: () => { inFlight.current = false; } },
+      {
+        onSuccess: hash => {
+          const sent = { chain, hash, settled: false, units: amountBase.toString() };
+          onAttempt(sent);
+          setAttempt(sent);
+        },
+        onSettled: () => { inFlight.current = false; },
+      },
     );
-  }, [phase, token, recipient, amountBase, mismatch, chainId, writeContract, reset]);
+  }, [phase, token, recipient, amountBase, mismatch, chainId, chain, writeContract, reset, outcome.error, onAttempt]);
 
-  // viem reports a mined-but-reverted transaction as an execution error; any
-  // other receipt error means we lost sight of one that may still land.
-  const reverted = !!receipt.error && /revert/i.test(receipt.error.message);
-  const uncertain = !!receipt.error && !reverted;
-
+  const uncertain = !!outcome.error;
   const error =
     uncertain
-      ? 'Your transaction was sent, but we could not confirm it. Check it on the explorer before paying again.'
-      : reverted
-        ? 'The network rejected the transfer. No tokens were moved.'
+      ? 'Your transaction was sent, but we could not confirm it. Check it before paying again.'
+      : outcome.data && !outcome.data.paid
+        ? outcome.data.reverted
+          ? 'The network rejected the transfer. No tokens were moved.'
+          : 'This transaction was cancelled or replaced in your wallet, so the payment was not made.'
         : describe(writeError ?? switchError ?? connectError);
 
   const announced = connectors.filter(c => c.id !== 'injected');
@@ -129,7 +165,7 @@ export function useSettlement(args: {
     blocker: mismatch ? 'token_mismatch' : blocker,
     balanceMinor: balance !== undefined && decimals !== undefined
       ? fromTokenUnits(balance, currency, decimals) : null,
-    txHash: txHash ?? null,
+    txHash: outcome.data?.hash ?? attempt?.hash ?? null,
     error,
     uncertain,
     connectors: available.map(c => ({
@@ -143,6 +179,7 @@ export function useSettlement(args: {
     switchNetwork: () => switchChain({ chainId }),
     pay,
     retry: () => { void reads.refetch(); void native.refetch(); },
+    checkAgain: () => { void outcome.refetch(); },
     address,
   };
 
