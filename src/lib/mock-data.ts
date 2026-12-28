@@ -10,8 +10,56 @@ import { STABLECOINS } from '@/lib/currencies';
 
 const chains: Chain[] = ['base', 'ethereum', 'polygon', 'arbitrum', 'optimism'];
 
+/**
+ * Deterministic stand-in for Math.random, seeded once.
+ *
+ * This module is evaluated separately in the server bundle and in each client
+ * bundle. With Math.random that produced *different* data for the same ids on
+ * each side, so an invoice could read $291.78 USDC on the dashboard and
+ * €371.63 EURC at checkout, and every page that renders seeded data logged a
+ * hydration mismatch. The sequence of draws is identical in both bundles
+ * because module evaluation order is, so a fixed seed makes the fixture stable
+ * everywhere. Swap this file for real API calls and the question goes away.
+ */
+function makeRng(seed: number): () => number {
+  let a = seed >>> 0;
+  return () => {
+    a = (a + 0x6d2b79f5) >>> 0;
+    let t = a;
+    t = Math.imul(t ^ (t >>> 15), t | 1);
+    t ^= t + Math.imul(t ^ (t >>> 7), t | 61);
+    return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+  };
+}
+
+/** Stable hash of a fixture's name, so its seed never depends on file order. */
+function seedFor(name: string): number {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < name.length; i++) {
+    h ^= name.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  return h >>> 0;
+}
+
+let rand = makeRng(seedFor('default'));
+
+/**
+ * Restarts the sequence for one fixture.
+ *
+ * A single shared sequence is not enough: bundlers drop unused exports, so a
+ * page importing only `mockInvoices` evaluates fewer draws than one importing
+ * everything, and the same record ends up with different values in different
+ * bundles. Reseeding per fixture makes each one depend only on its own name.
+ */
+function seed(name: string): void {
+  rand = makeRng(seedFor(name));
+}
+
+
 // Multi-currency helpers. USDC still dominates volume; the others are weighted
 // to appear often enough that every surface gets exercised.
+seed('currencyWeights');
 const currencyWeights: Currency[] = [
   'USDC', 'USDC', 'USDC', 'USDC', 'USDC',
   'EURC', 'EURC', 'EURC',
@@ -20,13 +68,13 @@ const currencyWeights: Currency[] = [
 ];
 
 function pickCurrency(): Currency {
-  return currencyWeights[Math.floor(Math.random() * currencyWeights.length)];
+  return currencyWeights[Math.floor(rand() * currencyWeights.length)];
 }
 
 /** Only return a chain the coin actually settles on. */
 function chainFor(currency: Currency): Chain {
   const nets = STABLECOINS[currency].networks;
-  return nets[Math.floor(Math.random() * nets.length)];
+  return nets[Math.floor(rand() * nets.length)];
 }
 
 /**
@@ -42,7 +90,7 @@ function amountFor(currency: Currency, scale = 1): number {
     HTGC: [10_000, 3_000_000],
   };
   const [min, max] = ranges[currency];
-  return Math.floor((Math.random() * (max - min) + min) * scale);
+  return Math.floor((rand() * (max - min) + min) * scale);
 }
 const addresses = [
   '0x1a2b3c4d5e6f7890abcdef1234567890abcdef12',
@@ -53,6 +101,7 @@ const addresses = [
   '0xfeed9876face5432feed9876face5432feed9876',
 ];
 
+seed('merchantAddress');
 const merchantAddress = '0x7777777777777777777777777777777777777777';
 
 /** Receipt ids are derived from the payment id so links stay stable across renders. */
@@ -62,23 +111,24 @@ export function receiptIdForPayment(paymentId: string): string {
 
 function randomDate(daysBack: number): string {
   const d = new Date();
-  d.setDate(d.getDate() - Math.floor(Math.random() * daysBack));
-  d.setHours(Math.floor(Math.random() * 24), Math.floor(Math.random() * 60));
+  d.setDate(d.getDate() - Math.floor(rand() * daysBack));
+  d.setHours(Math.floor(rand() * 24), Math.floor(rand() * 60));
   // Randomising the hour can push the date past now; clamp so nothing is
   // "created" in the future and relative times never read negative.
   return new Date(Math.min(d.getTime(), Date.now() - 1000)).toISOString();
 }
 
+seed('mockPayments');
 export const mockPayments: PaymentIntent[] = Array.from({ length: 50 }, (_, i) => {
   const currency = pickCurrency();
   const amount = amountFor(currency);
   const fee = Math.max(1, Math.floor(amount * 0.001));
   const statuses: PaymentIntent['status'][] = ['succeeded', 'succeeded', 'succeeded', 'pending', 'failed', 'expired', 'awaiting_payment'];
-  const status = statuses[Math.floor(Math.random() * statuses.length)];
+  const status = statuses[Math.floor(rand() * statuses.length)];
   const chain = chainFor(currency);
   const created = randomDate(30);
-  const isAgent = Math.random() > 0.75;
-  const id = `pi_${String(i + 1).padStart(3, '0')}${Math.random().toString(36).slice(2, 10)}`;
+  const isAgent = rand() > 0.75;
+  const id = `pi_${String(i + 1).padStart(3, '0')}${rand().toString(36).slice(2, 10)}`;
 
   return {
     id,
@@ -86,39 +136,40 @@ export const mockPayments: PaymentIntent[] = Array.from({ length: 50 }, (_, i) =
     status,
     chain,
     currency,
-    from_address: addresses[Math.floor(Math.random() * addresses.length)],
+    from_address: addresses[Math.floor(rand() * addresses.length)],
     to_address: merchantAddress,
-    tx_hash: status !== 'awaiting_payment' ? `0x${Math.random().toString(16).slice(2)}${Math.random().toString(16).slice(2)}` : null,
+    tx_hash: status !== 'awaiting_payment' ? `0x${rand().toString(16).slice(2)}${rand().toString(16).slice(2)}` : null,
     confirmations: status === 'succeeded' ? 1 : status === 'pending' ? 0 : 0,
     required_confirmations: 1,
     metadata: {},
     customer_id: `cus_${String(i + 1).padStart(3, '0')}`,
-    customer_email: Math.random() > 0.3 ? `user${i + 1}@example.com` : null,
+    customer_email: rand() > 0.3 ? `user${i + 1}@example.com` : null,
     fee,
     net_amount: amount - fee,
     created_at: created,
     confirmed_at: status === 'succeeded' ? new Date(new Date(created).getTime() + 3000).toISOString() : null,
-    description: ['Monthly subscription', 'One-time purchase', 'Invoice payment', 'Service fee', null][Math.floor(Math.random() * 5)],
+    description: ['Monthly subscription', 'One-time purchase', 'Invoice payment', 'Service fee', null][Math.floor(rand() * 5)],
     receipt_url: status === 'succeeded' ? `/r/${receiptIdForPayment(id)}` : null,
     initiated_by: (isAgent ? 'agent' : 'human') as PaymentIntent['initiated_by'],
-    agent_id: isAgent ? ['agent_001', 'agent_002', 'agent_003'][Math.floor(Math.random() * 3)] : null,
+    agent_id: isAgent ? ['agent_001', 'agent_002', 'agent_003'][Math.floor(rand() * 3)] : null,
   };
 }).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
+seed('mockRefunds');
 export const mockRefunds: Refund[] = Array.from({ length: 15 }, (_, i) => {
   const payment = mockPayments.filter(p => p.status === 'succeeded')[i % 10];
   const currency = payment?.currency ?? 'USDC';
   const chain = payment?.chain ?? 'base';
   const methods: Refund['method'][] = ['direct', 'claimable', 'claimable'];
-  const method = methods[Math.floor(Math.random() * methods.length)];
+  const method = methods[Math.floor(rand() * methods.length)];
 
   // Direct refunds never enter the claim lifecycle.
   const statuses: Refund['status'][] = method === 'direct'
     ? ['completed', 'completed', 'processing', 'failed']
     : ['awaiting_claim', 'awaiting_claim', 'completed', 'expired', 'failed'];
-  const status = statuses[Math.floor(Math.random() * statuses.length)];
+  const status = statuses[Math.floor(rand() * statuses.length)];
 
-  const id = `ref_${String(i + 1).padStart(3, '0')}${Math.random().toString(36).slice(2, 8)}`;
+  const id = `ref_${String(i + 1).padStart(3, '0')}${rand().toString(36).slice(2, 8)}`;
   const created = randomDate(14);
   const createdMs = new Date(created).getTime();
   const isClaimable = method === 'claimable';
@@ -127,10 +178,10 @@ export const mockRefunds: Refund[] = Array.from({ length: 15 }, (_, i) => {
   // now rather than from creation; some land close to the wire so the countdown
   // has something to show. Expired ones sit deliberately in the past.
   const expiresMs = status === 'awaiting_claim'
-    ? Date.now() + (Math.random() > 0.35 ? 6 + Math.random() * 40 : Math.random() * 5) * 3600_000
+    ? Date.now() + (rand() > 0.35 ? 6 + rand() * 40 : rand() * 5) * 3600_000
     : createdMs + 24 * 3600_000;
   const claimed = isClaimable && status === 'completed';
-  const claimedAtMs = claimed ? createdMs + Math.random() * 20 * 3600_000 : null;
+  const claimedAtMs = claimed ? createdMs + rand() * 20 * 3600_000 : null;
 
   const email = payment?.customer_email ?? null;
   const notified = isClaimable && email ? new Date(createdMs + 60_000).toISOString() : null;
@@ -138,23 +189,23 @@ export const mockRefunds: Refund[] = Array.from({ length: 15 }, (_, i) => {
   return {
     id,
     payment_intent_id: payment?.id || 'pi_unknown',
-    amount: payment ? Math.floor(payment.amount * (Math.random() > 0.5 ? 1 : 0.5)) : 5000,
+    amount: payment ? Math.floor(payment.amount * (rand() > 0.5 ? 1 : 0.5)) : 5000,
     currency,
     chain,
     method,
     status,
-    reason: ['Customer requested', 'Duplicate charge', 'Service not rendered', 'Other'][Math.floor(Math.random() * 4)],
-    tx_hash: ['completed', 'processing'].includes(status) ? `0x${Math.random().toString(16).slice(2)}${Math.random().toString(16).slice(2)}` : null,
+    reason: ['Customer requested', 'Duplicate charge', 'Service not rendered', 'Other'][Math.floor(rand() * 4)],
+    tx_hash: ['completed', 'processing'].includes(status) ? `0x${rand().toString(16).slice(2)}${rand().toString(16).slice(2)}` : null,
     created_at: created,
     completed_at: status === 'completed' ? new Date(claimedAtMs ?? createdMs + 3600_000).toISOString() : null,
 
     claim_link: isClaimable ? `/claim/${id}` : null,
     claim_expires_at: isClaimable ? new Date(expiresMs).toISOString() : null,
-    claimed_by: claimed ? addresses[Math.floor(Math.random() * addresses.length)] : null,
+    claimed_by: claimed ? addresses[Math.floor(rand() * addresses.length)] : null,
     claimed_at: claimedAtMs ? new Date(claimedAtMs).toISOString() : null,
     recipient_email: isClaimable ? email : null,
     claim_notified_at: notified,
-    claim_reminders_sent: isClaimable && status === 'awaiting_claim' ? Math.floor(Math.random() * 3) : 0,
+    claim_reminders_sent: isClaimable && status === 'awaiting_claim' ? Math.floor(rand() * 3) : 0,
     claim_revoked_at: null,
   };
 }).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
@@ -197,20 +248,22 @@ export function claimEventsFor(refund: Refund): ClaimEvent[] {
   return events.sort((a, b) => new Date(a.timestamp).getTime() - new Date(b.timestamp).getTime());
 }
 
+seed('mockCustomers');
 export const mockCustomers: Customer[] = Array.from({ length: 20 }, (_, i) => ({
   id: `cus_${String(i + 1).padStart(3, '0')}`,
   wallet_address: addresses[i % addresses.length],
-  email: Math.random() > 0.2 ? `user${i + 1}@example.com` : null,
-  label: ['VIP Customer', 'Enterprise', 'Frequent Buyer', null, null][Math.floor(Math.random() * 5)],
-  lifetime_value: Math.floor(Math.random() * 500000) + 1000,
-  payment_count: Math.floor(Math.random() * 50) + 1,
+  email: rand() > 0.2 ? `user${i + 1}@example.com` : null,
+  label: ['VIP Customer', 'Enterprise', 'Frequent Buyer', null, null][Math.floor(rand() * 5)],
+  lifetime_value: Math.floor(rand() * 500000) + 1000,
+  payment_count: Math.floor(rand() * 50) + 1,
   first_payment_at: randomDate(180),
   last_payment_at: randomDate(7),
-  is_blocked: Math.random() > 0.95,
-  risk_level: (['low', 'low', 'low', 'medium', 'high'] as const)[Math.floor(Math.random() * 5)],
+  is_blocked: rand() > 0.95,
+  risk_level: (['low', 'low', 'low', 'medium', 'high'] as const)[Math.floor(rand() * 5)],
   created_at: randomDate(180),
 }));
 
+seed('mockPaymentLinks');
 export const mockPaymentLinks: PaymentLink[] = Array.from({ length: 8 }, (_, i) => {
   const names = ['Pro Plan', 'Starter Plan', 'Donation', 'Event Ticket', 'Consultation Fee', 'Workshop', 'Merch', 'Custom'];
   // Amounts are in each currency's own minor units, so they differ in magnitude.
@@ -231,22 +284,23 @@ export const mockPaymentLinks: PaymentLink[] = Array.from({ length: 8 }, (_, i) 
     amount,
     currency,
     url: `/l/pl_${String(i + 1).padStart(3, '0')}`,
-    active: Math.random() > 0.2,
+    active: rand() > 0.2,
     // Only offer networks the chosen coin actually settles on.
     chains: STABLECOINS[currency].networks.slice(0, 2),
-    payment_count: Math.floor(Math.random() * 100),
-    total_collected: Math.floor(Math.random() * 1000000),
+    payment_count: Math.floor(rand() * 100),
+    total_collected: Math.floor(rand() * 1000000),
     created_at: randomDate(60),
   };
 });
 
+seed('mockInvoices');
 export const mockInvoices: Invoice[] = Array.from({ length: 12 }, (_, i) => {
   const statuses: Invoice['status'][] = ['paid', 'sent', 'draft', 'overdue', 'void'];
-  const status = statuses[Math.floor(Math.random() * statuses.length)];
+  const status = statuses[Math.floor(rand() * statuses.length)];
   const currency = pickCurrency();
   const amount = amountFor(currency);
-  const createdByAgent = Math.random() > 0.7;
-  const paidByAgent = status === 'paid' && Math.random() > 0.6;
+  const createdByAgent = rand() > 0.7;
+  const paidByAgent = status === 'paid' && rand() > 0.6;
   return {
     id: `inv_${String(i + 1).padStart(3, '0')}`,
     customer_id: `cus_${String((i % 10) + 1).padStart(3, '0')}`,
@@ -254,18 +308,18 @@ export const mockInvoices: Invoice[] = Array.from({ length: 12 }, (_, i) => {
     amount,
     currency,
     status,
-    due_date: new Date(Date.now() + (Math.random() > 0.5 ? 1 : -1) * Math.floor(Math.random() * 30) * 86400000).toISOString(),
+    due_date: new Date(Date.now() + (rand() > 0.5 ? 1 : -1) * Math.floor(rand() * 30) * 86400000).toISOString(),
     paid_at: status === 'paid' ? randomDate(7) : null,
     payment_intent_id: status === 'paid' ? mockPayments[i % mockPayments.length]?.id : null,
     items: [
       { description: 'Consulting Services', quantity: 1, unit_price: amount, amount },
     ],
-    memo: Math.random() > 0.5 ? 'Thank you for your business' : null,
+    memo: rand() > 0.5 ? 'Thank you for your business' : null,
     created_at: randomDate(30),
     created_by: (createdByAgent ? 'agent' : 'human') as 'agent' | 'human',
     agent_id: createdByAgent ? 'agent_001' : null,
     paid_by: (status === 'paid' ? (paidByAgent ? 'agent' : 'human') : null) as 'agent' | 'human' | null,
-    paid_by_agent_id: paidByAgent ? ['agent_002', 'agent_003'][Math.floor(Math.random() * 2)] : null,
+    paid_by_agent_id: paidByAgent ? ['agent_002', 'agent_003'][Math.floor(rand() * 2)] : null,
   };
 }).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
@@ -311,13 +365,14 @@ export const mockApiKeys: ApiKey[] = [
   },
 ];
 
+seed('mockWebhookLogs');
 export const mockWebhookLogs: WebhookLog[] = Array.from({ length: 30 }, (_, i) => ({
   id: `wl_${i + 1}`,
   endpoint_id: i % 2 === 0 ? 'we_001' : 'we_002',
-  event_type: ['payment.succeeded', 'payment.failed', 'refund.created'][Math.floor(Math.random() * 3)],
-  status_code: Math.random() > 0.1 ? 200 : 500,
-  response_time_ms: Math.floor(Math.random() * 500) + 50,
-  success: Math.random() > 0.1,
+  event_type: ['payment.succeeded', 'payment.failed', 'refund.created'][Math.floor(rand() * 3)],
+  status_code: rand() > 0.1 ? 200 : 500,
+  response_time_ms: Math.floor(rand() * 500) + 50,
+  success: rand() > 0.1,
   created_at: randomDate(7),
 })).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
@@ -343,11 +398,12 @@ export const mockDashboardKPIs: DashboardKPIs = {
   active_customers_change: 15.2,
 };
 
+seed('mockHolds');
 export const mockHolds: Hold[] = Array.from({ length: 12 }, (_, i) => {
   const currency = pickCurrency();
   const amount = amountFor(currency);
   const statuses: Hold['status'][] = ['active', 'active', 'captured', 'released', 'expired'];
-  const status = statuses[Math.floor(Math.random() * statuses.length)];
+  const status = statuses[Math.floor(rand() * statuses.length)];
   const capturedAmount = status === 'captured' ? amount : status === 'released' ? 0 : 0;
   const releasedAmount = status === 'released' ? amount : 0;
   return {
@@ -359,7 +415,7 @@ export const mockHolds: Hold[] = Array.from({ length: 12 }, (_, i) => {
     status,
     customer_id: `cus_${String((i % 10) + 1).padStart(3, '0')}`,
     from_address: addresses[i % addresses.length],
-    expires_at: new Date(Date.now() + (status === 'active' ? Math.floor(Math.random() * 7) * 86400000 : -86400000)).toISOString(),
+    expires_at: new Date(Date.now() + (status === 'active' ? Math.floor(rand() * 7) * 86400000 : -86400000)).toISOString(),
     created_at: randomDate(14),
   };
 }).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
@@ -372,9 +428,10 @@ export const mockPlans: Plan[] = [
   { id: 'plan_005', merchant_address: merchantAddress, name: 'Legacy Basic', amount: 1900, interval: 'month', interval_seconds: 2592000, trial_days: 0, grace_period: 172800, max_retries: 2, active: false, subscriber_count: 3, created_at: randomDate(180) },
 ];
 
+seed('mockSubscriptions');
 export const mockSubscriptions: Subscription[] = Array.from({ length: 15 }, (_, i) => {
   const statuses: Subscription['status'][] = ['active', 'active', 'active', 'trialing', 'past_due', 'canceled'];
-  const status = statuses[Math.floor(Math.random() * statuses.length)];
+  const status = statuses[Math.floor(rand() * statuses.length)];
   const plan = mockPlans[i % mockPlans.length];
   const periodStart = randomDate(30);
   const periodEnd = new Date(new Date(periodStart).getTime() + (plan.interval === 'year' ? 31536000000 : 2592000000)).toISOString();
@@ -388,12 +445,13 @@ export const mockSubscriptions: Subscription[] = Array.from({ length: 15 }, (_, 
     current_period_start: periodStart,
     current_period_end: periodEnd,
     next_billing_date: periodEnd,
-    retry_count: status === 'past_due' ? Math.floor(Math.random() * 3) + 1 : 0,
+    retry_count: status === 'past_due' ? Math.floor(rand() * 3) + 1 : 0,
     max_retries: plan.max_retries,
     created_at: randomDate(90),
   };
 }).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
+seed('mockConnectedAccounts');
 export const mockConnectedAccounts: ConnectedAccount[] = Array.from({ length: 8 }, (_, i) => {
   const statuses: ConnectedAccount['status'][] = ['active', 'active', 'active', 'onboarding', 'suspended'];
   return {
@@ -401,22 +459,23 @@ export const mockConnectedAccounts: ConnectedAccount[] = Array.from({ length: 8 
     wallet_address: addresses[i % addresses.length],
     settlement_wallet: addresses[(i + 1) % addresses.length],
     label: ['Vendor A', 'Vendor B', 'Partner Co', 'Freelancer X', 'Agency Y', 'Studio Z', 'Contractor M', 'Service Co'][i],
-    status: statuses[Math.floor(Math.random() * statuses.length)],
-    total_received: Math.floor(Math.random() * 500000) + 5000,
-    split_count: Math.floor(Math.random() * 50) + 1,
+    status: statuses[Math.floor(rand() * statuses.length)],
+    total_received: Math.floor(rand() * 500000) + 5000,
+    split_count: Math.floor(rand() * 50) + 1,
     created_at: randomDate(60),
   };
 });
 
+seed('mockPayouts');
 export const mockPayouts: Payout[] = Array.from({ length: 10 }, (_, i) => {
   const statuses: Payout['status'][] = ['completed', 'completed', 'completed', 'pending', 'processing', 'failed'];
-  const status = statuses[Math.floor(Math.random() * statuses.length)];
+  const status = statuses[Math.floor(rand() * statuses.length)];
   return {
     id: `po_${String(i + 1).padStart(3, '0')}`,
     recipient_address: addresses[i % addresses.length],
-    amount: Math.floor(Math.random() * 100000) + 5000,
+    amount: Math.floor(rand() * 100000) + 5000,
     status,
-    tx_hash: ['completed', 'processing'].includes(status) ? `0x${Math.random().toString(16).slice(2)}${Math.random().toString(16).slice(2)}` : null,
+    tx_hash: ['completed', 'processing'].includes(status) ? `0x${rand().toString(16).slice(2)}${rand().toString(16).slice(2)}` : null,
     created_at: randomDate(14),
     completed_at: status === 'completed' ? randomDate(7) : null,
   };
@@ -506,17 +565,18 @@ export const mockAgents: AIAgent[] = [
   },
 ];
 
+seed('mockAgentActions');
 export const mockAgentActions = ([
   { id: 'aa_001', agent_id: 'agent_001', agent_name: 'Invoice Autopilot', type: 'invoice_created', status: 'completed', title: 'Created invoice for Acme Inc', description: 'Auto-generated monthly consulting invoice for $2,500.00 USDC', entity_id: 'inv_001', entity_type: 'invoice', amount: 250000, tx_hash: null, created_at: randomDate(0) },
-  { id: 'aa_002', agent_id: 'agent_002', agent_name: 'Payment Bot', type: 'payment_sent', status: 'completed', title: 'Vendor payment to Studio Z', description: 'Scheduled weekly payment of $1,200.00 USDC to connected account ca_006', entity_id: 'pi_008', entity_type: 'payment', amount: 120000, tx_hash: `0x${Math.random().toString(16).slice(2)}`, created_at: randomDate(0) },
+  { id: 'aa_002', agent_id: 'agent_002', agent_name: 'Payment Bot', type: 'payment_sent', status: 'completed', title: 'Vendor payment to Studio Z', description: 'Scheduled weekly payment of $1,200.00 USDC to connected account ca_006', entity_id: 'pi_008', entity_type: 'payment', amount: 120000, tx_hash: `0x${rand().toString(16).slice(2)}`, created_at: randomDate(0) },
   { id: 'aa_003', agent_id: 'agent_003', agent_name: 'Finance Reporter', type: 'report_generated', status: 'completed', title: 'Daily revenue report generated', description: 'Summary: $12,543.20 total volume, 342 payments, 89 active customers', entity_id: null, entity_type: 'report', amount: null, tx_hash: null, created_at: randomDate(0) },
   { id: 'aa_004', agent_id: 'agent_001', agent_name: 'Invoice Autopilot', type: 'reminder_sent', status: 'completed', title: 'Payment reminder sent', description: 'Sent overdue reminder to user3@example.com for invoice inv_003 ($890.00)', entity_id: 'inv_003', entity_type: 'invoice', amount: 89000, tx_hash: null, created_at: randomDate(0) },
-  { id: 'aa_005', agent_id: 'agent_002', agent_name: 'Payment Bot', type: 'refund_issued', status: 'completed', title: 'Auto-refund processed', description: 'Approved refund of $45.00 USDC for duplicate charge on pi_012', entity_id: 'ref_005', entity_type: 'refund', amount: 4500, tx_hash: `0x${Math.random().toString(16).slice(2)}`, created_at: randomDate(1) },
+  { id: 'aa_005', agent_id: 'agent_002', agent_name: 'Payment Bot', type: 'refund_issued', status: 'completed', title: 'Auto-refund processed', description: 'Approved refund of $45.00 USDC for duplicate charge on pi_012', entity_id: 'ref_005', entity_type: 'refund', amount: 4500, tx_hash: `0x${rand().toString(16).slice(2)}`, created_at: randomDate(1) },
   { id: 'aa_006', agent_id: 'agent_003', agent_name: 'Finance Reporter', type: 'anomaly_detected', status: 'completed', title: 'Unusual activity flagged', description: 'Detected 3x spike in failed transactions from 0xdead...beef. Flagged for review.', entity_id: 'cus_004', entity_type: null, amount: null, tx_hash: null, created_at: randomDate(1) },
-  { id: 'aa_007', agent_id: 'agent_002', agent_name: 'Payment Bot', type: 'subscription_renewed', status: 'completed', title: 'Subscription billing collected', description: 'Collected $99.00 USDC for Professional plan renewal (sub_002)', entity_id: 'sub_002', entity_type: 'subscription', amount: 9900, tx_hash: `0x${Math.random().toString(16).slice(2)}`, created_at: randomDate(1) },
+  { id: 'aa_007', agent_id: 'agent_002', agent_name: 'Payment Bot', type: 'subscription_renewed', status: 'completed', title: 'Subscription billing collected', description: 'Collected $99.00 USDC for Professional plan renewal (sub_002)', entity_id: 'sub_002', entity_type: 'subscription', amount: 9900, tx_hash: `0x${rand().toString(16).slice(2)}`, created_at: randomDate(1) },
   { id: 'aa_008', agent_id: 'agent_001', agent_name: 'Invoice Autopilot', type: 'invoice_created', status: 'completed', title: 'Batch invoices created', description: 'Auto-generated 4 invoices for end-of-month billing cycle totaling $8,200.00', entity_id: 'inv_005', entity_type: 'invoice', amount: 820000, tx_hash: null, created_at: randomDate(2) },
   { id: 'aa_009', agent_id: 'agent_002', agent_name: 'Payment Bot', type: 'payment_sent', status: 'failed', title: 'Payment failed — insufficient balance', description: 'Attempted $5,000.00 USDC payment to vendor but agent wallet balance too low', entity_id: null, entity_type: 'payment', amount: 500000, tx_hash: null, created_at: randomDate(2) },
-  { id: 'aa_010', agent_id: 'agent_001', agent_name: 'Invoice Autopilot', type: 'payment_collected', status: 'completed', title: 'Invoice payment received', description: 'Invoice inv_007 paid by customer wallet — $3,500.00 USDC collected', entity_id: 'inv_007', entity_type: 'invoice', amount: 350000, tx_hash: `0x${Math.random().toString(16).slice(2)}`, created_at: randomDate(3) },
+  { id: 'aa_010', agent_id: 'agent_001', agent_name: 'Invoice Autopilot', type: 'payment_collected', status: 'completed', title: 'Invoice payment received', description: 'Invoice inv_007 paid by customer wallet — $3,500.00 USDC collected', entity_id: 'inv_007', entity_type: 'invoice', amount: 350000, tx_hash: `0x${rand().toString(16).slice(2)}`, created_at: randomDate(3) },
   { id: 'aa_011', agent_id: 'agent_003', agent_name: 'Finance Reporter', type: 'report_generated', status: 'completed', title: 'Weekly P&L report', description: 'Revenue: $34,210.00 | Refunds: $1,240.00 | Net: $32,970.00 | Fees collected: $329.70', entity_id: null, entity_type: 'report', amount: null, tx_hash: null, created_at: randomDate(4) },
   { id: 'aa_012', agent_id: 'agent_002', agent_name: 'Payment Bot', type: 'payment_sent', status: 'pending', title: 'Scheduled payment queued', description: 'Weekly vendor payment of $2,800.00 USDC queued for execution at next block', entity_id: null, entity_type: 'payment', amount: 280000, tx_hash: null, created_at: randomDate(0) },
 ] as AgentAction[]).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
@@ -532,28 +592,29 @@ export const mockSavedRecipients: SavedRecipient[] = [
   { id: 'rcpt_006', label: 'AWS Cloud Credits', full_name: 'Tom Nguyen', email: null, address: '0x1a2b3c4d5e6f7890abcdef1234567890abcdef12', chain: 'optimism', total_sent: 190000, transfer_count: 2, last_sent_at: randomDate(20), created_at: randomDate(40) },
 ];
 
+seed('mockTransfers');
 export const mockTransfers: Transfer[] = Array.from({ length: 20 }, (_, i) => {
   const currency = pickCurrency();
   const amount = amountFor(currency);
   const fee = Math.max(1, Math.floor(amount * 0.001));
   const statuses: Transfer['status'][] = ['completed', 'completed', 'completed', 'completed', 'pending', 'confirming', 'failed'];
-  const status = statuses[Math.floor(Math.random() * statuses.length)] as Transfer['status'];
+  const status = statuses[Math.floor(rand() * statuses.length)] as Transfer['status'];
   const chain = chainFor(currency);
   const created = randomDate(30);
-  const recipient = mockSavedRecipients[Math.floor(Math.random() * mockSavedRecipients.length)];
+  const recipient = mockSavedRecipients[Math.floor(rand() * mockSavedRecipients.length)];
 
   return {
-    id: `txfr_${String(i + 1).padStart(3, '0')}${Math.random().toString(36).slice(2, 8)}`,
+    id: `txfr_${String(i + 1).padStart(3, '0')}${rand().toString(36).slice(2, 8)}`,
     recipient_address: recipient.address,
-    recipient_label: Math.random() > 0.3 ? recipient.label : null,
+    recipient_label: rand() > 0.3 ? recipient.label : null,
     amount,
     fee,
     net_amount: amount + fee,
     chain,
     currency,
     status,
-    tx_hash: ['completed', 'confirming'].includes(status) ? `0x${Math.random().toString(16).slice(2)}${Math.random().toString(16).slice(2)}` : null,
-    memo: ['Vendor payment', 'Monthly retainer', 'Invoice settlement', 'Payroll', null, null][Math.floor(Math.random() * 6)],
+    tx_hash: ['completed', 'confirming'].includes(status) ? `0x${rand().toString(16).slice(2)}${rand().toString(16).slice(2)}` : null,
+    memo: ['Vendor payment', 'Monthly retainer', 'Invoice settlement', 'Payroll', null, null][Math.floor(rand() * 6)],
     created_at: created,
     confirmed_at: status === 'completed' ? new Date(new Date(created).getTime() + 5000).toISOString() : null,
   };
@@ -572,11 +633,12 @@ export const mockReceiptSettings: ReceiptSettings = {
   attach_pdf: true,
 };
 
+seed('mockReceipts');
 export const mockReceipts: Receipt[] = mockPayments
   .filter(p => p.status === 'succeeded' && p.customer_email)
   .map((p) => {
     // Most receipts land; a few fail or bounce so the UI shows real states.
-    const roll = Math.random();
+    const roll = rand();
     const status: Receipt['status'] =
       roll > 0.88 ? 'bounced' : roll > 0.82 ? 'failed' : roll > 0.72 ? 'pending' :
       roll > 0.45 ? 'opened' : roll > 0.2 ? 'delivered' : 'sent';
@@ -659,9 +721,10 @@ const catalogSeed: SeedItem[] = [
   ['Remittance Partner Training', 'Field training for agents handling gourde settlements.', 'TR-REMIT', 'service', 'cat_004', 1_450_000, 'HTGC', 'per session'],
 ];
 
+seed('mockCatalogItems');
 export const mockCatalogItems: CatalogItem[] = catalogSeed.map(
   ([name, description, sku, type, category_id, price, currency, unit], i) => {
-    const unitsSold = Math.floor(Math.random() * 220) + (i < 5 ? 40 : 2);
+    const unitsSold = Math.floor(rand() * 220) + (i < 5 ? 40 : 2);
     return {
       id: `item_${String(i + 1).padStart(3, '0')}`,
       name,
@@ -672,23 +735,24 @@ export const mockCatalogItems: CatalogItem[] = catalogSeed.map(
       price,
       currency,
       unit,
-      active: Math.random() > 0.12,
+      active: rand() > 0.12,
       units_sold: unitsSold,
       revenue: unitsSold * price,
-      trend_30d: Math.round((Math.random() * 70 - 25) * 10) / 10,
+      trend_30d: Math.round((rand() * 70 - 25) * 10) / 10,
       last_sold_at: unitsSold > 0 ? randomDate(21) : null,
       created_at: randomDate(160),
     };
   },
 );
 
+seed('mockVolumeChart');
 export const mockVolumeChart = Array.from({ length: 30 }, (_, i) => {
   const d = new Date();
   d.setDate(d.getDate() - (29 - i));
   return {
     date: d.toISOString().split('T')[0],
-    volume: Math.floor(Math.random() * 50000) + 20000,
-    count: Math.floor(Math.random() * 20) + 5,
+    volume: Math.floor(rand() * 50000) + 20000,
+    count: Math.floor(rand() * 20) + 5,
   };
 });
 
