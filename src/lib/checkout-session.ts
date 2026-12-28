@@ -3,9 +3,10 @@
 import { useMemo } from 'react';
 import { useCollection } from '@/lib/use-collection';
 import { useCurrencySettings, acceptedNetworks } from '@/lib/currency-settings';
-import { useOnboarding } from '@/lib/onboarding';
+import { usePayoutAddresses } from '@/lib/payout-addresses';
+import { decodeLink } from '@/lib/portable-link';
 import { mockPaymentLinks, mockInvoices, mockPayments } from '@/lib/mock-data';
-import type { Chain, Currency, Invoice, PaymentIntent, PaymentLink } from '@/types';
+import type { Chain, Currency, Invoice, PaymentIntent, PaymentLink, PayoutAddresses } from '@/types';
 
 /**
  * Resolving a checkout session id back to the thing being paid for.
@@ -24,12 +25,8 @@ export interface CheckoutSession {
   /** The payment link / invoice / payment intent this session settles. */
   entityId: string;
   merchantName: string;
-  /**
-   * Where funds actually go. Sourced from the merchant's onboarding settlement
-   * wallet — never from fixture data, because settling to a mock address would
-   * send real funds somewhere nobody controls.
-   */
-  merchantAddress: string | null;
+  /** Where funds actually go: the link's own wallets, else the merchant's. */
+  payout: PayoutAddresses;
   description: string;
   /** Minor units of `currency`. */
   amount: number;
@@ -85,7 +82,7 @@ interface Collections {
   links: PaymentLink[];
   invoices: Invoice[];
   payments: PaymentIntent[];
-  merchantAddress: string | null;
+  payout: PayoutAddresses;
   enabledCurrencies: Currency[];
   networksFor: (currency: Currency) => Chain[];
 }
@@ -113,7 +110,7 @@ export function resolveSession(sessionId: string, data: Collections): ResolvedSe
       source: 'link',
       entityId: link.id,
       merchantName: MERCHANT,
-      merchantAddress: data.merchantAddress,
+      payout: link.payout ?? data.payout,
       description: link.name,
       amount,
       currency: link.currency,
@@ -131,7 +128,7 @@ export function resolveSession(sessionId: string, data: Collections): ResolvedSe
       source: 'invoice',
       entityId: invoice.id,
       merchantName: MERCHANT,
-      merchantAddress: data.merchantAddress,
+      payout: data.payout,
       description: `Invoice ${invoice.id}`,
       amount: amountFromUrl ?? invoice.amount,
       currency: invoice.currency,
@@ -150,7 +147,7 @@ export function resolveSession(sessionId: string, data: Collections): ResolvedSe
       source: 'payment',
       entityId: payment.id,
       merchantName: MERCHANT,
-      merchantAddress: data.merchantAddress,
+      payout: data.payout,
       description: payment.description || 'Payment',
       amount: amountFromUrl ?? payment.amount,
       currency: payment.currency,
@@ -172,23 +169,36 @@ export function resolveSession(sessionId: string, data: Collections): ResolvedSe
 }
 
 /** Resolves a session against the same stores the dashboard writes to. */
-export function useCheckoutSession(sessionId: string): ResolvedSession {
+export function useCheckoutSession(sessionId: string, linkData: string | null = null): ResolvedSession {
   const { items: links } = useCollection<PaymentLink>('payment-links', mockPaymentLinks);
   const { items: invoices } = useCollection<Invoice>('invoices', mockInvoices);
   const { settings } = useCurrencySettings();
-  const { state: onboarding } = useOnboarding();
+  const { payout } = usePayoutAddresses();
 
   return useMemo(
-    () =>
-      resolveSession(sessionId, {
+    () => {
+      // A link that carries its own terms was issued by the merchant already,
+      // so the payer's browser settings have no say in what it accepts.
+      const id = parseSessionId(sessionId)?.entityId;
+      const portable = id ? decodeLink(id, linkData) : null;
+      if (portable) {
+        return resolveSession(sessionId, {
+          links: [portable], invoices: [], payments: [],
+          payout: portable.payout!,
+          enabledCurrencies: [portable.currency],
+          networksFor: () => portable.chains,
+        });
+      }
+      return resolveSession(sessionId, {
         links,
         invoices,
         payments: mockPayments,
-        merchantAddress: onboarding.walletAddress || null,
+        payout,
         enabledCurrencies: settings.enabled,
         networksFor: currency => acceptedNetworks(settings, currency),
-      }),
-    [sessionId, links, invoices, settings, onboarding.walletAddress],
+      });
+    },
+    [sessionId, linkData, links, invoices, settings, payout],
   );
 }
 

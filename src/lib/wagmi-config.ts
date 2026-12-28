@@ -1,4 +1,5 @@
-import { http, createConfig } from 'wagmi';
+import { http, fallback, createConfig } from 'wagmi';
+import { injected } from 'wagmi/connectors';
 import {
   base, mainnet, polygon, arbitrum, optimism,
   baseSepolia, sepolia, polygonAmoy, arbitrumSepolia, optimismSepolia,
@@ -42,7 +43,21 @@ export const arcTestnet = defineChain({
 // (Alchemy, Infura, QuickNode, etc.) for reliability and rate-limit headroom.
 // ---------------------------------------------------------------------------
 
+/**
+ * Test networks lean on free public RPCs that go down without notice, so each
+ * has a second provider behind it. Set NEXT_PUBLIC_RPC_* to put your own first.
+ */
+const rpc = (own: string | undefined, ...urls: string[]) =>
+  own ? http(own) : fallback(urls.map(u => http(u, { timeout: 8_000 })));
+
 export const config = createConfig({
+  // State is read after hydration, so server and client markup agree.
+  ssr: true,
+  // Each read goes to the contract it names, not through a shared multicall.
+  batch: { multicall: false },
+  // Wallets that announce themselves are found automatically; this covers
+  // in-app wallet browsers that only expose window.ethereum.
+  connectors: [injected()],
   // Both mainnets and testnets are registered so a wallet can be switched to
   // whichever NEXT_PUBLIC_CHAIN_ENV selects without rebuilding the config.
   chains: [
@@ -57,11 +72,16 @@ export const config = createConfig({
     [polygon.id]: http(),
     [arbitrum.id]: http(),
     [optimism.id]: http(),
-    [baseSepolia.id]: http(),
-    [sepolia.id]: http(),
-    [polygonAmoy.id]: http(),
-    [arbitrumSepolia.id]: http(),
-    [optimismSepolia.id]: http(),
+    [baseSepolia.id]: rpc(process.env.NEXT_PUBLIC_RPC_BASE_SEPOLIA,
+      'https://sepolia.base.org', 'https://base-sepolia-rpc.publicnode.com'),
+    [sepolia.id]: rpc(process.env.NEXT_PUBLIC_RPC_SEPOLIA,
+      'https://ethereum-sepolia-rpc.publicnode.com', 'https://rpc.sepolia.org'),
+    [polygonAmoy.id]: rpc(process.env.NEXT_PUBLIC_RPC_AMOY,
+      'https://polygon-amoy-bor-rpc.publicnode.com', 'https://rpc-amoy.polygon.technology'),
+    [arbitrumSepolia.id]: rpc(process.env.NEXT_PUBLIC_RPC_ARBITRUM_SEPOLIA,
+      'https://sepolia-rollup.arbitrum.io/rpc', 'https://arbitrum-sepolia-rpc.publicnode.com'),
+    [optimismSepolia.id]: rpc(process.env.NEXT_PUBLIC_RPC_OP_SEPOLIA,
+      'https://sepolia.optimism.io', 'https://optimism-sepolia-rpc.publicnode.com'),
   },
 });
 

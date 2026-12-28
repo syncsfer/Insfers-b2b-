@@ -1,7 +1,8 @@
 import { getCoin } from '@/lib/currencies';
 import { CONTRACT_ADDRESSES } from '@/lib/contracts';
-import type { Chain, Currency } from '@/types';
-import type { Address } from 'viem';
+import { PublicKey } from '@solana/web3.js';
+import { isAddress, type Address } from 'viem';
+import type { Chain, Currency, PayoutAddresses } from '@/types';
 
 /**
  * Real on-chain settlement.
@@ -24,7 +25,10 @@ export const CHAIN_ENV: 'testnet' | 'mainnet' =
 
 export const IS_TESTNET = CHAIN_ENV === 'testnet';
 
-const MAINNET_CHAIN_IDS: Record<Chain, number> = {
+/** Chains reached through an EVM wallet. Solana has its own path. */
+export type EvmChain = Exclude<Chain, 'solana'>;
+
+const MAINNET_CHAIN_IDS: Record<EvmChain, number> = {
   base: 8453,
   ethereum: 1,
   polygon: 137,
@@ -33,7 +37,7 @@ const MAINNET_CHAIN_IDS: Record<Chain, number> = {
 };
 
 /** The matching test network for each chain the product offers. */
-const TESTNET_CHAIN_IDS: Record<Chain, number> = {
+const TESTNET_CHAIN_IDS: Record<EvmChain, number> = {
   base: 84532,         // Base Sepolia
   ethereum: 11155111,  // Ethereum Sepolia
   polygon: 80002,      // Polygon Amoy
@@ -42,7 +46,7 @@ const TESTNET_CHAIN_IDS: Record<Chain, number> = {
 };
 
 /** App chain name → EVM chain id, for whichever environment is selected. */
-export const CHAIN_IDS: Record<Chain, number> =
+export const CHAIN_IDS: Record<EvmChain, number> =
   IS_TESTNET ? TESTNET_CHAIN_IDS : MAINNET_CHAIN_IDS;
 
 /** Human label for the network a payer is actually on. */
@@ -52,14 +56,48 @@ export const TESTNET_LABELS: Record<Chain, string> = {
   polygon: 'Polygon Amoy',
   arbitrum: 'Arbitrum Sepolia',
   optimism: 'OP Sepolia',
+  solana: 'Solana Devnet',
 };
 
-/** Where a payer gets test funds, shown when their balance is short. */
-export const FAUCETS: { name: string; url: string }[] = [
-  { name: 'Circle USDC faucet (all testnets)', url: 'https://faucet.circle.com' },
-  { name: 'Base Sepolia ETH', url: 'https://portal.cdp.coinbase.com/products/faucet' },
-  { name: 'Ethereum Sepolia ETH', url: 'https://sepoliafaucet.com' },
-];
+/** The network's name as the payer's wallet shows it. */
+export function networkLabel(chain: Chain): string {
+  return IS_TESTNET ? TESTNET_LABELS[chain] : chain.charAt(0).toUpperCase() + chain.slice(1);
+}
+
+/** Where a payer gets test funds for the network they are paying on. */
+export function faucetsFor(chain: Chain): { name: string; url: string }[] {
+  const gas: Record<Chain, { name: string; url: string }> = {
+    base: { name: 'Base Sepolia ETH', url: 'https://portal.cdp.coinbase.com/products/faucet' },
+    ethereum: { name: 'Sepolia ETH', url: 'https://cloud.google.com/application/web3/faucet/ethereum/sepolia' },
+    polygon: { name: 'Amoy POL', url: 'https://faucet.polygon.technology' },
+    arbitrum: { name: 'Arbitrum Sepolia ETH', url: 'https://www.alchemy.com/faucets/arbitrum-sepolia' },
+    optimism: { name: 'OP Sepolia ETH', url: 'https://console.optimism.io/faucet' },
+    solana: { name: 'Devnet SOL', url: 'https://faucet.solana.com' },
+  };
+  return [{ name: 'Test USDC and EURC (Circle)', url: 'https://faucet.circle.com' }, gas[chain]];
+}
+
+/** Explorer page for a transaction on the network it was actually sent to. */
+export function explorerTxUrl(chain: Chain, hash: string): string {
+  const test: Record<Chain, string> = {
+    base: 'https://sepolia.basescan.org/tx/',
+    ethereum: 'https://sepolia.etherscan.io/tx/',
+    polygon: 'https://amoy.polygonscan.com/tx/',
+    arbitrum: 'https://sepolia.arbiscan.io/tx/',
+    optimism: 'https://sepolia-optimism.etherscan.io/tx/',
+    solana: 'https://explorer.solana.com/tx/',
+  };
+  const live: Record<Chain, string> = {
+    base: 'https://basescan.org/tx/',
+    ethereum: 'https://etherscan.io/tx/',
+    polygon: 'https://polygonscan.com/tx/',
+    arbitrum: 'https://arbiscan.io/tx/',
+    optimism: 'https://optimistic.etherscan.io/tx/',
+    solana: 'https://explorer.solana.com/tx/',
+  };
+  const url = `${(IS_TESTNET ? test : live)[chain]}${hash}`;
+  return chain === 'solana' && IS_TESTNET ? `${url}?cluster=devnet` : url;
+}
 
 /** The symbol a token contract must report before we will move funds through it. */
 export const EXPECTED_SYMBOL: Record<Currency, string> = {
@@ -76,37 +114,73 @@ export const CHAIN_BY_ID: Record<number, Chain> = Object.fromEntries(
 /**
  * Whether real transfers are attempted at all.
  *
- * Off by default. The configured token addresses are mainnet addresses, so a
- * demo left on by accident would move real money. Turning this on is a
- * deliberate act: set NEXT_PUBLIC_SETTLEMENT_ENABLED=true.
+ * On by default on testnet, where the funds are worthless and a real transfer
+ * is the point. On mainnet it stays off unless explicitly enabled.
  */
-export const SETTLEMENT_ENABLED =
-  process.env.NEXT_PUBLIC_SETTLEMENT_ENABLED === 'true';
+export const SETTLEMENT_ENABLED = IS_TESTNET
+  ? process.env.NEXT_PUBLIC_SETTLEMENT_ENABLED !== 'false'
+  : process.env.NEXT_PUBLIC_SETTLEMENT_ENABLED === 'true';
 
 /**
- * The token contract for a currency on a chain, or null when none is
- * configured.
- *
- * Only USDC has addresses in this repository. EURC and JPYC are real tokens
- * but have no address configured here, and HTGC is this product's own unit
- * with no deployed contract at all. Each returns null, and the caller refuses
- * to settle, rather than falling back to something that merely looks right.
+ * EURC contracts, from developers.circle.com/stablecoins/eurc-contract-addresses.
+ * Circle issues it only on these networks out of the ones this product offers.
  */
-export function tokenAddressFor(currency: Currency, chain: Chain): Address | null {
+const EURC: Partial<Record<EvmChain, Address>> = IS_TESTNET
+  ? {
+      base: '0x808456652fdb597867f38412077A9182bf77359F',
+      ethereum: '0x08210F9170F89Ab7658F0B5E3fF39b0E03C594D4',
+    }
+  : {
+      base: '0x60a3E35Cc302bFA44Cb288Bc5a4F316Fdb1adb42',
+      ethereum: '0x1aBaEA1f7C830bD89Acc67eC4af516284b1bC33c',
+    };
+
+/** SPL mints, from the same Circle pages. EURC shares one mint across clusters. */
+const SOLANA_MINTS: Partial<Record<Currency, string>> = {
+  USDC: IS_TESTNET
+    ? '4zMMC9srt5Ri5X14GAgXhaHii3GnPAEERYPJgZJDncDU'
+    : 'EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v',
+  EURC: 'HzwqbKZw8HxMN6bF2yFZNrht3c2iXXzpKcFu7uBEDKtr',
+};
+
+/**
+ * The token contract (or SPL mint) for a currency on a chain, or null when none
+ * exists. JPYC has no address configured and HTGC has no deployed contract, so
+ * both refuse to settle rather than guess.
+ */
+export function tokenAddressFor(currency: Currency, chain: Chain): string | null {
+  if (chain === 'solana') return SOLANA_MINTS[currency] ?? null;
+  if (currency === 'EURC') return EURC[chain] ?? null;
   if (currency !== 'USDC') return null;
 
-  const chainId = CHAIN_IDS[chain];
-  const configured = CONTRACT_ADDRESSES[chainId]?.usdc;
-  if (!configured || /^0x0{40}$/i.test(configured)) return null;
-
-  return configured;
+  const configured = CONTRACT_ADDRESSES[CHAIN_IDS[chain]]?.usdc;
+  return isEvmAddress(configured) ? configured : null;
 }
 
-/** An address that is present, well-formed, and not the zero address. */
-export function isRealAddress(value: string | null | undefined): value is Address {
-  return typeof value === 'string'
-    && /^0x[a-fA-F0-9]{40}$/.test(value)
-    && !/^0x0{40}$/i.test(value);
+/** Well-formed, checksum-valid if mixed case, and not the zero address. */
+export function isEvmAddress(value: string | null | undefined): value is Address {
+  return !!value && isAddress(value) && !/^0x0{40}$/i.test(value);
+}
+
+/**
+ * A Solana *wallet* address. Off-curve keys are rejected: a merchant who pastes
+ * a token account instead of their wallet would otherwise be paid into an
+ * account nested under it, which they could not spend from.
+ */
+export function isSolanaAddress(value: string | null | undefined): value is string {
+  if (!value || !/^[1-9A-HJ-NP-Za-km-z]{32,44}$/.test(value)) return false;
+  try {
+    const key = new PublicKey(value);
+    return PublicKey.isOnCurve(key.toBytes()) && !key.equals(PublicKey.default);
+  } catch {
+    return false;
+  }
+}
+
+/** The merchant's address for a chain, or null when missing or malformed. */
+export function payoutFor(payout: PayoutAddresses | null | undefined, chain: Chain): string | null {
+  if (chain === 'solana') return isSolanaAddress(payout?.solana) ? payout.solana : null;
+  return isEvmAddress(payout?.evm) ? payout.evm : null;
 }
 
 export type SettlementBlocker =
@@ -121,7 +195,7 @@ export const BLOCKER_COPY: Record<SettlementBlocker, string> = {
   token_unconfigured:
     'No token contract is configured for this currency on this network, so funds cannot be moved.',
   merchant_address_missing:
-    'This merchant has no settlement address configured, so there is nowhere to send funds.',
+    'The merchant has not set a payout wallet for this network, so there is nowhere to send funds.',
   token_mismatch:
     'The configured contract does not report the expected token, so it will not be used.',
 };
@@ -135,11 +209,11 @@ export const BLOCKER_COPY: Record<SettlementBlocker, string> = {
 export function settlementBlocker(args: {
   currency: Currency;
   chain: Chain;
-  merchantAddress: string | null | undefined;
+  payout: PayoutAddresses | null | undefined;
 }): SettlementBlocker | null {
   if (!SETTLEMENT_ENABLED) return 'disabled';
   if (!tokenAddressFor(args.currency, args.chain)) return 'token_unconfigured';
-  if (!isRealAddress(args.merchantAddress)) return 'merchant_address_missing';
+  if (!payoutFor(args.payout, args.chain)) return 'merchant_address_missing';
   return null;
 }
 

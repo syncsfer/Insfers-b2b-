@@ -3,7 +3,7 @@
 export type PaymentStatus = 'awaiting_payment' | 'pending' | 'succeeded' | 'failed' | 'expired';
 export type RefundMethod = 'direct' | 'claimable' | 'escrow_reversal';
 export type RefundStatus = 'created' | 'processing' | 'completed' | 'failed' | 'awaiting_claim' | 'expired';
-export type Chain = 'base' | 'ethereum' | 'polygon' | 'arbitrum' | 'optimism';
+export type Chain = 'base' | 'ethereum' | 'polygon' | 'arbitrum' | 'optimism' | 'solana';
 /** Ticker of a supported stablecoin. See `src/lib/currencies.ts` for the registry. */
 export type Currency = 'USDC' | 'EURC' | 'JPYC' | 'HTGC';
 export type HoldStatus = 'active' | 'captured' | 'released' | 'expired';
@@ -116,6 +116,12 @@ export interface Customer {
   created_at: string;
 }
 
+/** One address covers every EVM chain; Solana uses a different key format. */
+export interface PayoutAddresses {
+  evm: string;
+  solana: string;
+}
+
 export interface PaymentLink {
   id: string;
   name: string;
@@ -125,6 +131,8 @@ export interface PaymentLink {
   url: string;
   active: boolean;
   chains: Chain[];
+  /** Merchant wallets this link pays into, fixed when the link is created. */
+  payout?: PayoutAddresses;
   payment_count: number;
   total_collected: number;
   created_at: string;

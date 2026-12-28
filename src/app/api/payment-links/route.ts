@@ -4,7 +4,7 @@ import { generateId } from '@/lib/utils';
 import { STABLECOINS, DEFAULT_CURRENCY, type StablecoinSymbol } from '@/lib/currencies';
 import type { Chain, Currency } from '@/types';
 
-const VALID_CHAINS: Chain[] = ['base', 'ethereum', 'polygon', 'arbitrum', 'optimism'];
+const VALID_CHAINS: Chain[] = ['base', 'ethereum', 'polygon', 'arbitrum', 'optimism', 'solana'];
 const VALID_CURRENCIES = Object.keys(STABLECOINS) as StablecoinSymbol[];
 
 export async function GET(request: NextRequest) {

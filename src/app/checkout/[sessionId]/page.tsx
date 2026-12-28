@@ -1,6 +1,7 @@
 'use client';
 
 import { use, useState } from 'react';
+import { useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
   AlertTriangle, Loader2, Check, X, ExternalLink, Copy, ShieldCheck, Mail, ArrowLeft,
@@ -11,38 +12,13 @@ import { truncateAddress, getExplorerUrl } from '@/lib/utils';
 import { formatAmount, getCoin } from '@/lib/currencies';
 import { estimateFee, estimateTime, gasAsset } from '@/lib/network-fees';
 import { useCheckoutSession, PROBLEM_COPY, type CheckoutSession } from '@/lib/checkout-session';
-import { useSettlement } from '@/hooks/use-settlement';
-import { tokenAddressFor, BLOCKER_COPY } from '@/lib/settlement';
-import { LiveSettlement } from './live-settlement';
+import { settlementBlocker, networkLabel, payoutFor, BLOCKER_COPY } from '@/lib/settlement';
+import { useMounted } from '@/hooks/use-mounted';
+import { StepIndicator } from './step-indicator';
+import { LivePayment } from './live-settlement';
 import type { CheckoutState, Chain } from '@/types';
 
 const SIM_STEPS = ['Connect', 'Approve', 'Pay'];
-/** A direct transfer needs no allowance, so there is no approval step. */
-const LIVE_STEPS = ['Connect', 'Pay'];
-
-function StepIndicator({ currentStep, steps }: { currentStep: number; steps: string[] }) {
-  return (
-    <div className="flex items-center justify-center gap-2 mb-6">
-      {steps.map((label, i) => (
-        <div key={label} className="flex items-center gap-2">
-          <div className={`w-7 h-7 rounded-full flex items-center justify-center text-xs font-bold ${
-            i < currentStep ? 'bg-green-500 text-white' :
-            i === currentStep ? 'bg-blue-600 text-white' :
-            'bg-gray-200 text-gray-500'
-          }`}>
-            {i < currentStep ? <Check size={14} /> : i + 1}
-          </div>
-          <span className={`text-xs font-medium hidden sm:inline ${
-            i === currentStep ? 'text-blue-600' : i < currentStep ? 'text-green-600' : 'text-gray-400'
-          }`}>
-            {label}
-          </span>
-          {i < steps.length - 1 && <div className="w-8 h-0.5 bg-gray-200 mx-1" />}
-        </div>
-      ))}
-    </div>
-  );
-}
 
 function WalletButton({ name, color, onClick }: { name: string; color: string; onClick: () => void }) {
   return (
@@ -82,10 +58,13 @@ function Unavailable({ problem }: { problem: keyof typeof PROBLEM_COPY }) {
 
 export default function CheckoutPage({ params }: { params: Promise<{ sessionId: string }> }) {
   const { sessionId } = use(params);
-  const { session, problem } = useCheckoutSession(sessionId);
+  const { session, problem } = useCheckoutSession(sessionId, useSearchParams().get('d'));
+  // Links, settings and wallets all live in the browser, so nothing on this
+  // page is known until it is running there.
+  const mounted = useMounted();
 
-  if (problem) return <Unavailable problem={problem} />;
-  if (!session) {
+  if (mounted && problem) return <Unavailable problem={problem} />;
+  if (!mounted || !session) {
     return (
       <div className="min-h-screen bg-gray-50 flex items-center justify-center">
         <Loader2 size={24} className="animate-spin text-gray-300" />
@@ -108,7 +87,10 @@ function CheckoutView({ session }: { session: CheckoutSession }) {
   // resolved from local storage.
   const [typedEmail, setTypedEmail] = useState<string | null>(null);
   const [emailTouched, setEmailTouched] = useState(false);
-  const [pickedChain, setPickedChain] = useState<Chain | null>(null);
+  // The payer already chose a network on the link page; keep it.
+  const [pickedChain, setPickedChain] = useState<Chain | null>(useSearchParams().get('chain') as Chain | null);
+  // Set while a real transfer is in flight, so the network cannot change under it.
+  const [locked, setLocked] = useState(false);
 
   const coin = getCoin(session.currency);
   const chain: Chain = pickedChain && session.chains.includes(pickedChain)
@@ -117,21 +99,14 @@ function CheckoutView({ session }: { session: CheckoutSession }) {
 
   const amount = session.amount;
 
-  // Real on-chain settlement. `blocker` is non-null when this deployment
-  // cannot move funds, in which case the simulated flow runs instead and says
-  // so — rather than quietly pretending a transfer happened.
-  const tokenAddress = tokenAddressFor(session.currency, chain);
-  const settlement = useSettlement({
-    amountMinor: amount,
-    currency: session.currency,
-    chain,
-    merchantAddress: session.merchantAddress,
-    tokenAddress,
-  });
-  const live = settlement.blocker === null;
+  // 'disabled' runs the simulated flow and says so. Any other blocker means the
+  // payment genuinely cannot be taken, and pretending otherwise would mislead.
+  const blocker = settlementBlocker({ currency: session.currency, chain, payout: session.payout });
+  const simulated = blocker === 'disabled';
 
   const fee = estimateFee(chain, session.currency);
-  const total = amount + fee;
+  // Gas is paid separately in the network's own coin, never out of the payment.
+  const total = simulated ? amount + fee : amount;
   const money = (minor: number) => formatAmount(minor, coin.symbol);
 
   // A balance the payer is short by, so the insufficient-funds copy quotes real
@@ -143,9 +118,6 @@ function CheckoutView({ session }: { session: CheckoutSession }) {
   const email = typedEmail ?? session.customerEmail ?? '';
   const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email);
   const initials = session.merchantName.split(/\s+/).map(w => w[0]).join('').slice(0, 2).toUpperCase();
-
-  const liveStep =
-    settlement.phase === 'disconnected' || settlement.phase === 'connecting' ? 0 : 1;
 
   const currentStep = state === 'not_connected' || state === 'connecting' ? 0 :
     state === 'wrong_chain' || state === 'checking_balance' || state === 'insufficient_usdc' ||
@@ -162,7 +134,7 @@ function CheckoutView({ session }: { session: CheckoutSession }) {
     }, 1500);
   };
 
-  const chainLabel = chain.charAt(0).toUpperCase() + chain.slice(1);
+  const chainLabel = networkLabel(chain);
 
   return (
     <div className="min-h-screen bg-gray-50 flex items-center justify-center p-4">
@@ -183,7 +155,9 @@ function CheckoutView({ session }: { session: CheckoutSession }) {
               </div>
               <div className="flex justify-between gap-2">
                 <span className="text-gray-500">Network fee</span>
-                <span className="text-gray-900 tabular-nums">~{money(fee)}</span>
+                <span className="text-gray-900 tabular-nums">
+                  {simulated ? `~${money(fee)}` : `Paid in ${gasAsset(chain)}`}
+                </span>
               </div>
               <div className="border-t border-gray-200 pt-2 flex justify-between gap-2 font-semibold">
                 <span className="text-gray-900">Total</span>
@@ -206,7 +180,7 @@ function CheckoutView({ session }: { session: CheckoutSession }) {
                     <button
                       key={c}
                       onClick={() => setPickedChain(c)}
-                      disabled={state !== 'not_connected'}
+                      disabled={state !== 'not_connected' || locked}
                       title={`${estimateFee(c, session.currency) === fee ? '' : 'Fee '}~${formatAmount(estimateFee(c, session.currency), coin.symbol)} · ${estimateTime(c)}`}
                       className={`px-2 py-1 rounded-lg border transition-colors disabled:opacity-60 disabled:cursor-not-allowed ${
                         chain === c ? 'border-blue-500 bg-blue-50' : 'border-gray-200 bg-white hover:bg-gray-50'
@@ -219,7 +193,15 @@ function CheckoutView({ session }: { session: CheckoutSession }) {
               ) : (
                 <ChainBadge chain={chain} />
               )}
-              <p className="mt-1.5 text-[11px] text-gray-400">{estimateTime(chain)} to settle</p>
+              <p className="mt-1.5 text-[11px] text-gray-400">{chainLabel} · {estimateTime(chain)} to settle</p>
+              {!simulated && payoutFor(session.payout, chain) && (
+                <p className="mt-3 text-[11px] text-gray-500">
+                  Paid to
+                  <span className="mt-0.5 block break-all font-mono text-gray-700">
+                    {payoutFor(session.payout, chain)}
+                  </span>
+                </p>
+              )}
             </div>
 
             <Link
@@ -232,29 +214,40 @@ function CheckoutView({ session }: { session: CheckoutSession }) {
 
           {/* Right panel: payment flow */}
           <div className="sm:w-[60%] p-6">
-            <StepIndicator currentStep={live ? liveStep : currentStep} steps={live ? LIVE_STEPS : SIM_STEPS} />
-
-            {!live && settlement.blocker && (
-              <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50 p-3 flex gap-2.5">
-                <AlertTriangle size={14} className="shrink-0 mt-0.5 text-amber-600" />
-                <p className="text-[12px] leading-relaxed text-amber-900">
-                  <span className="font-semibold">Simulated payment.</span>{' '}
-                  {BLOCKER_COPY[settlement.blocker]} Nothing below moves real funds.
-                </p>
-              </div>
-            )}
-
-            {live && (
-              <LiveSettlement
-                settlement={settlement}
-                amountMinor={amount}
-                currency={session.currency}
+            {!blocker && (
+              // Keyed by chain so nothing from one network's attempt carries over.
+              <LivePayment
+                key={chain}
+                session={session}
                 chain={chain}
-                merchantName={session.merchantName}
+                onLockChange={setLocked}
               />
             )}
 
-            {!live && (<>
+            {blocker && !simulated && (
+              <div className="py-8 text-center">
+                <AlertTriangle size={28} className="mx-auto mb-3 text-amber-500" />
+                <h3 className="text-base font-semibold text-gray-900">
+                  Can&rsquo;t take {coin.symbol} on {chainLabel}
+                </h3>
+                <p className="mt-1.5 text-sm text-gray-500">{BLOCKER_COPY[blocker]}</p>
+              </div>
+            )}
+
+            {simulated && (
+              <>
+                <StepIndicator currentStep={currentStep} steps={SIM_STEPS} />
+                <div className="mb-5 rounded-lg border border-amber-200 bg-amber-50 p-3 flex gap-2.5">
+                  <AlertTriangle size={14} className="shrink-0 mt-0.5 text-amber-600" />
+                  <p className="text-[12px] leading-relaxed text-amber-900">
+                    <span className="font-semibold">Simulated payment.</span>{' '}
+                    {BLOCKER_COPY.disabled} Nothing below moves real funds.
+                  </p>
+                </div>
+              </>
+            )}
+
+            {simulated && (<>
 
             {state === 'not_connected' && (
               <div className="text-center">
@@ -542,7 +535,7 @@ function CheckoutView({ session }: { session: CheckoutSession }) {
 
             </>)}
 
-            {!live && connectedWallet && state !== 'not_connected' && state !== 'connecting' && state !== 'payment_succeeded' && (
+            {simulated && connectedWallet && state !== 'not_connected' && state !== 'connecting' && state !== 'payment_succeeded' && (
               <div className="mt-4 pt-4 border-t border-gray-100 flex items-center justify-between">
                 <div className="flex items-center gap-2">
                   <div className="w-2 h-2 rounded-full bg-green-500" />

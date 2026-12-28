@@ -73,7 +73,8 @@ function pickCurrency(): Currency {
 
 /** Only return a chain the coin actually settles on. */
 function chainFor(currency: Currency): Chain {
-  const nets = STABLECOINS[currency].networks;
+  // Fixture hashes and addresses are EVM-shaped, so Solana is left out.
+  const nets = STABLECOINS[currency].networks.filter(n => n !== 'solana');
   return nets[Math.floor(rand() * nets.length)];
 }
 
@@ -284,7 +285,7 @@ export const mockPaymentLinks: PaymentLink[] = Array.from({ length: 8 }, (_, i) 
     amount,
     currency,
     url: `/l/pl_${String(i + 1).padStart(3, '0')}`,
-    active: rand() > 0.2,
+    active: true,
     // Only offer networks the chosen coin actually settles on.
     chains: STABLECOINS[currency].networks.slice(0, 2),
     payment_count: Math.floor(rand() * 100),

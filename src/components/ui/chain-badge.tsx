@@ -9,6 +9,7 @@ const chainConfig: Record<Chain, { label: string; bg: string; logo: string }> = 
   polygon:  { label: 'Polygon',  bg: 'bg-[#8247E5]', logo: 'P' },
   arbitrum: { label: 'Arbitrum', bg: 'bg-[#28A0F0]', logo: 'A' },
   optimism: { label: 'Optimism', bg: 'bg-[#FF0420]', logo: 'O' },
+  solana:   { label: 'Solana',   bg: 'bg-[#7C3AED]', logo: 'S' },
 };
 
 interface ChainBadgeProps {

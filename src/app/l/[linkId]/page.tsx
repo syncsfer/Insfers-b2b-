@@ -1,6 +1,7 @@
 'use client';
 
 import { useState, use } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { Zap, Clock, ShieldCheck, AlertCircle, ExternalLink } from 'lucide-react';
 import { ChainBadge } from '@/components/ui/chain-badge';
@@ -8,17 +9,22 @@ import { useToast } from '@/components/ui/toast';
 import { getCoin, formatAmount } from '@/lib/currencies';
 import { mockPaymentLinks } from '@/lib/mock-data';
 import { useCollection } from '@/lib/use-collection';
+import { decodeLink } from '@/lib/portable-link';
+import { networkLabel } from '@/lib/settlement';
 import { useCurrencySettings } from '@/lib/currency-settings';
 import type { Chain, PaymentLink } from '@/types';
 
 export default function PublicPaymentLinkPage({ params }: { params: Promise<{ linkId: string }> }) {
   const { linkId } = use(params);
   const { toast } = useToast();
+  const router = useRouter();
+  const data = useSearchParams().get('d');
 
-  // Same store the dashboard writes to, so a link the merchant just created
-  // actually resolves here.
+  // Terms carried in the URL work in any browser. The dashboard's local store
+  // only resolves in the browser that created the link.
+  const portable = decodeLink(linkId, data);
   const { items: links } = useCollection<PaymentLink>('payment-links', mockPaymentLinks);
-  const link = links.find(l => l.id === linkId) ?? null;
+  const link = portable ?? links.find(l => l.id === linkId) ?? null;
   const { settings } = useCurrencySettings();
 
   const [selectedChain, setSelectedChain] = useState<Chain>('base');
@@ -33,8 +39,8 @@ export default function PublicPaymentLinkPage({ params }: { params: Promise<{ li
   // The merchant may have stopped accepting this currency since the link was
   // made. Taking payment in it anyway would settle into a currency they have
   // turned off, so the link stops working rather than quietly ignoring that.
-  const currencyDropped = !!link && !settings.enabled.includes(link.currency);
-  const usableChains = link ? link.chains.filter(c => settings.networks.includes(c)) : [];
+  const currencyDropped = !portable && !!link && !settings.enabled.includes(link.currency);
+  const usableChains = link ? link.chains.filter(c => portable || settings.networks.includes(c)) : [];
   const noNetwork = !!link && !currencyDropped && usableChains.length === 0;
   // Falls back to the link's first network until the payer picks one, which
   // also keeps the selection valid if the merchant changes the coin.
@@ -49,9 +55,9 @@ export default function PublicPaymentLinkPage({ params }: { params: Promise<{ li
       return;
     }
     setPaying(true);
-    setTimeout(() => {
-      window.location.href = `/checkout/sess_${link.id}_${effectiveAmount}`;
-    }, 600);
+    const query = new URLSearchParams({ chain: activeChain });
+    if (portable && data) query.set('d', data);
+    router.push(`/checkout/sess_${link.id}_${effectiveAmount}?${query}`);
   }
 
   return (
@@ -139,6 +145,7 @@ export default function PublicPaymentLinkPage({ params }: { params: Promise<{ li
                         }`}
                       >
                         <ChainBadge chain={c} />
+                        <span className="sr-only">{networkLabel(c)}</span>
                       </button>
                     ))}
                   </div>

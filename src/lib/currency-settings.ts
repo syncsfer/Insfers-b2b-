@@ -29,12 +29,12 @@ export interface CurrencySettings {
 
 export const DEFAULT_CURRENCY_SETTINGS: CurrencySettings = {
   enabled: ['USDC', 'EURC', 'JPYC', 'HTGC'],
-  networks: ['base', 'ethereum', 'polygon', 'arbitrum', 'optimism'],
+  networks: ['base', 'ethereum', 'polygon', 'arbitrum', 'optimism', 'solana'],
   defaultCurrency: 'USDC',
 };
 
 /** Canonical display order, so networks never shuffle between renders. */
-const ALL_CHAINS: Chain[] = ['base', 'ethereum', 'polygon', 'arbitrum', 'optimism'];
+const ALL_CHAINS: Chain[] = ['base', 'ethereum', 'polygon', 'arbitrum', 'optimism', 'solana'];
 
 /** Every network at least one of these currencies can settle on. */
 export function networksFor(currencies: Currency[]): Chain[] {
@@ -71,6 +71,7 @@ export function normalise(input: Partial<CurrencySettings>): CurrencySettings {
 }
 
 const KEY = 'cp.currency-settings';
+const SOLANA_ADDED = 'cp.currency-settings.solana-added';
 
 let value: CurrencySettings = DEFAULT_CURRENCY_SETTINGS;
 let hydrated = false;
@@ -81,7 +82,14 @@ function read(): CurrencySettings {
   try {
     const raw = window.localStorage.getItem(KEY);
     if (!raw) return DEFAULT_CURRENCY_SETTINGS;
-    const settings = normalise(JSON.parse(raw) as Partial<CurrencySettings>);
+    const stored = JSON.parse(raw) as Partial<CurrencySettings>;
+    // Solana was added after settings could already be saved. Offer it once to
+    // existing merchants; if they then switch it off, that choice sticks.
+    if (!window.localStorage.getItem(SOLANA_ADDED)) {
+      stored.networks = [...(stored.networks ?? []), 'solana'];
+      window.localStorage.setItem(SOLANA_ADDED, '1');
+    }
+    const settings = normalise(stored);
 
     // Heal a stored record that violates the invariants — an older shape, or a
     // hand-edited value. Writing straight to storage rather than through
@@ -101,7 +109,10 @@ function read(): CurrencySettings {
 function write(next: CurrencySettings) {
   value = next;
   if (typeof window !== 'undefined') {
-    try { window.localStorage.setItem(KEY, JSON.stringify(next)); } catch { /* non-fatal */ }
+    try {
+      window.localStorage.setItem(KEY, JSON.stringify(next));
+      window.localStorage.setItem(SOLANA_ADDED, '1');
+    } catch { /* non-fatal */ }
   }
   listeners.forEach(l => l());
 }
