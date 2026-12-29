@@ -6,6 +6,7 @@ import type { Currency, Invoice, PayoutAddresses } from '@/types';
 import { newServerId } from './auth';
 import { getRecord } from './collections';
 import { query, transaction } from './db';
+import { invoiceIssued, subscriptionChanged } from './notify';
 import { createInvoice, listInvoices } from './records';
 
 /**
@@ -42,11 +43,13 @@ export async function createSubscription(
   const id = newServerId('sub');
   await query(`insert into records (id, user_id, kind, data) values ($1, $2, 'subscriptions', $3)`, [id, userId, JSON.stringify(data)]);
   await billDue(userId);
+  subscriptionChanged(userId, id, 'created');
   return { id };
 }
 
 /** Creates the invoices that have come due. */
 export async function billDue(userId: string) {
+  const issued: string[] = [];
   await transaction(async c => {
     const { rows } = await c.query<{ id: string; data: Sub }>(
       `select id, data from records where user_id = $1 and kind = 'subscriptions' and data->>'status' = 'active'
@@ -59,19 +62,20 @@ export async function billDue(userId: string) {
       for (let n = 0; n < MAX_CATCH_UP && add(anchor, billed) <= new Date(); n++) {
         const start = add(anchor, billed);
         const end = add(anchor, ++billed);
-        await createInvoice(userId, {
+        issued.push(await createInvoice(userId, {
           customerEmail: data.customer_email, amount: data.amount, currency: data.currency, status: 'sent',
           dueDate: new Date(start.getTime() + DAYS_TO_PAY * 86_400_000), payout: data.payout, source: id, memo: null,
           items: [{
             description: `${data.plan_name}, ${format(start, 'MMM d')} to ${format(end, 'MMM d, yyyy')}`,
             quantity: 1, unit_price: data.amount, amount: data.amount,
           }],
-        }, c);
+        }, c));
       }
       await c.query('update records set data = data || $2 where id = $1',
         [id, JSON.stringify({ billed, next_billing_at: add(anchor, billed).toISOString() })]);
     }
   });
+  for (const id of issued) invoiceIssued(userId, id);
 }
 
 export async function listSubscriptions(userId: string) {
@@ -99,7 +103,7 @@ function describe(r: { id: string; data: Sub; created_at: Date }, invoices: Invo
 }
 
 export async function setSubscriptionStatus(userId: string, id: string, status: 'active' | 'paused' | 'canceled') {
-  return transaction(async c => {
+  const changed = await transaction(async c => {
     const { rows: [row] } = await c.query<{ data: Sub }>(
       `select data from records where id = $1 and user_id = $2 and kind = 'subscriptions' for update`, [id, userId]);
     if (!row || row.data.status === 'canceled') return false;
@@ -114,6 +118,8 @@ export async function setSubscriptionStatus(userId: string, id: string, status: 
     await c.query('update records set data = data || $2 where id = $1', [id, JSON.stringify(changes)]);
     return true;
   });
+  if (changed) subscriptionChanged(userId, id, 'updated');
+  return changed;
 }
 
 /** The page a subscriber keeps: their plan, and anything they owe. */

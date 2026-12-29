@@ -9,9 +9,10 @@ import { Modal } from '@/components/ui/modal';
 import { useToast } from '@/components/ui/toast';
 import { STABLECOIN_LIST, STABLECOINS } from '@/lib/currencies';
 import { useCurrencySettings, networksFor } from '@/lib/currency-settings';
-import { useCollection } from '@/lib/use-collection';
-import { mockPaymentLinks, mockInvoices, mockCatalogItems } from '@/lib/mock-data';
-import type { Chain, Currency, PaymentLink, Invoice, CatalogItem } from '@/types';
+import { useInvoices, usePaymentLinks, useRecords } from '@/lib/records';
+import { useCan } from '@/lib/account';
+import { mockCatalogItems } from '@/lib/mock-data';
+import type { Chain, Currency, CatalogItem } from '@/types';
 
 /** What a merchant would break by turning a currency off. */
 interface Usage {
@@ -23,10 +24,11 @@ interface Usage {
 export function CurrenciesSection() {
   const { toast } = useToast();
   const { settings, patch, toggleCurrency } = useCurrencySettings();
-  const { items: links } = useCollection<PaymentLink>('payment-links', mockPaymentLinks);
-  const { items: invoices } = useCollection<Invoice>('invoices', mockInvoices);
-  const { items: catalogItems } = useCollection<CatalogItem>('catalog-items', mockCatalogItems);
+  const { items: links } = usePaymentLinks();
+  const { items: invoices } = useInvoices();
+  const { items: catalogItems } = useRecords<CatalogItem>('catalog-items', mockCatalogItems);
 
+  const allowed = useCan('settings');
   const [confirmOff, setConfirmOff] = useState<Currency | null>(null);
 
   /** Live things that would stop being creatable, per currency. */
@@ -95,7 +97,8 @@ export function CurrenciesSection() {
   const confirmUsage = confirmOff ? usage[confirmOff] : null;
 
   return (
-    <div className="space-y-6">
+    <fieldset disabled={!allowed} className="space-y-6">
+      {!allowed && <p className="mb-4 text-sm text-gray-500">Only the owner or an admin can change this.</p>}
       <div>
         <h2 className="text-lg font-semibold text-gray-900 mb-1">Accepted currencies</h2>
         <p className="text-sm text-gray-500">
@@ -225,8 +228,8 @@ export function CurrenciesSection() {
         </p>
         <p className="mt-2 text-[12px] text-gray-400">
           See how each currency behaves in the{' '}
-          <Link href="/developers/multi-currency" className="text-blue-600 hover:underline">
-            multi-currency guide
+          <Link href="/developers/currencies" className="text-blue-600 hover:underline">
+            currencies and amounts guide
           </Link>.
         </p>
       </div>
@@ -291,6 +294,6 @@ export function CurrenciesSection() {
           </div>
         )}
       </Modal>
-    </div>
+    </fieldset>
   );
 }

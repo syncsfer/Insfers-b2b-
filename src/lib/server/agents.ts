@@ -2,7 +2,7 @@ import 'server-only';
 import { randomBytes } from 'node:crypto';
 import { toUsdCents } from '@/lib/currencies';
 import type { Currency } from '@/types';
-import { digest, newServerId, type Account } from './auth';
+import { digest, merchantColumns, newServerId, toMerchant, type Merchant, type MerchantRow } from './auth';
 import { getRecord } from './collections';
 import { query } from './db';
 
@@ -25,17 +25,12 @@ export async function issueKey(userId: string, agentId: string): Promise<string 
   return key;
 }
 
-export async function agentFor(request: Request): Promise<{ agent: Agent; account: Account } | null> {
-  const key = request.headers.get('authorization')?.match(/^Bearer (cp_agent_[0-9a-f]{48})$/)?.[1];
-  if (!key) return null;
-  const [row] = await query<{ id: string; data: Omit<Agent, 'id'>; user_id: string; email: string; business_name: string; payout: Account['payout'] }>(
-    `select r.id, r.data, u.id as user_id, u.email, u.business_name, u.payout
+export async function agentFor(key: string): Promise<{ agent: Agent; merchant: Merchant } | null> {
+  const [row] = await query<MerchantRow & { agent_id: string; data: Omit<Agent, 'id'> }>(
+    `select r.id as agent_id, r.data, ${merchantColumns('u')}
      from agent_keys k join records r on r.id = k.agent_id join users u on u.id = k.user_id
      where k.token_hash = $1`, [digest(key)]);
-  return row ? {
-    agent: { ...row.data, id: row.id },
-    account: { id: row.user_id, email: row.email, businessName: row.business_name, payout: row.payout },
-  } : null;
+  return row ? { agent: { ...row.data, id: row.agent_id }, merchant: toMerchant(row) } : null;
 }
 
 /** Why this amount is over the agent's limits, or null. Limits are in US cents. */

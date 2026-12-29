@@ -1,6 +1,7 @@
 import 'server-only';
 import { STABLECOINS } from '@/lib/currencies';
 import { isEvmAddress, isSolanaAddress, payoutFor, tokenAddressFor } from '@/lib/settlement';
+import type { Account } from './auth';
 import type { Chain, Currency, InvoiceItem, PayoutAddresses } from '@/types';
 
 export const text = (v: unknown, max: number) =>
@@ -20,6 +21,19 @@ export function readPayout(v: unknown): PayoutAddresses {
     evm: typeof p.evm === 'string' && isEvmAddress(p.evm) ? p.evm : '',
     solana: typeof p.solana === 'string' && isSolanaAddress(p.solana) ? p.solana : '',
   };
+}
+
+/**
+ * The wallets to be paid into. Only the owner may name new ones: anyone else
+ * gets the business's own, so a member cannot route payments to themselves.
+ */
+export function payoutFrom(account: Account, v: unknown): PayoutAddresses | string {
+  const asked = readPayout(v);
+  if (account.role === 'owner') return asked;
+  if (!account.payout) return 'The owner has not chosen a settlement wallet yet (Wallets)';
+  const own = account.payout;
+  const differs = (['evm', 'solana'] as const).some(k => asked[k] && asked[k].toLowerCase() !== own[k].toLowerCase());
+  return differs ? 'Only the owner can change the wallet payments go to' : own;
 }
 
 /** Requested networks this currency exists on, or null if any cannot be paid out. */
@@ -59,3 +73,6 @@ export function readHash(v: unknown, chain: Chain): string | null {
   if (chain === 'solana') return /^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(v) ? v : null;
   return /^0x[0-9a-fA-F]{64}$/.test(v) ? v.toLowerCase() : null;
 }
+
+export const PASSWORD_RULE = 'Use a password of at least 8 characters';
+export const isPassword = (v: unknown): v is string => typeof v === 'string' && v.length >= 8 && v.length <= 200;

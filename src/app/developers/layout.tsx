@@ -1,5 +1,6 @@
 import Link from 'next/link';
 import { Zap, ArrowUpRight } from 'lucide-react';
+import { DOC_GROUPS, DOCS } from '@/lib/docs';
 import { DocsNav } from './docs-nav';
 
 export const metadata = {
@@ -39,8 +40,8 @@ export default function DevelopersLayout({ children }: { children: React.ReactNo
         </div>
       </header>
 
-      <div className="max-w-[1400px] mx-auto px-6 flex gap-10">
-        <DocsNav />
+      <div className="max-w-[1400px] mx-auto px-6 lg:flex lg:gap-10">
+        <DocsNav groups={DOC_GROUPS.map(name => ({ name, pages: DOCS.filter(d => d.group === name).map(({ slug, title }) => ({ slug, title })) }))} />
         <main className="flex-1 min-w-0 py-10">{children}</main>
       </div>
 

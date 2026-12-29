@@ -11,7 +11,8 @@
  */
 
 import { formatAmount, getCoin } from '@/lib/currencies';
-import { formatDate, formatDay, truncateAddress, getExplorerUrl } from '@/lib/utils';
+import { explorerTxUrl, networkLabel } from '@/lib/settlement';
+import { formatDate, formatDay, truncateAddress } from '@/lib/utils';
 import {
   amountBlock, button, callout, detailTable, escapeHtml, fallbackLink, heading,
   eyebrow, lineItemTable, paragraph, plainText, section, shell, safeUrl,
@@ -19,7 +20,7 @@ import {
 } from './components';
 import { COLOR, DEFAULT_BRAND, FONT_MONO, type EmailBrand } from './theme';
 import type {
-  Receipt, ReceiptSettings, PaymentIntent, Invoice, Refund, PaymentLink,
+  Chain, Receipt, ReceiptSettings, PaymentIntent, Invoice, Refund, PaymentLink,
 } from '@/types';
 
 export interface RenderedEmail {
@@ -37,23 +38,19 @@ export function fillTemplate(
   vars: { merchant: string; amount: string; receipt_id: string },
 ): string {
   return template
-    .replace(/\{\{\s*merchant\s*\}\}/g, vars.merchant)
-    .replace(/\{\{\s*amount\s*\}\}/g, vars.amount)
-    .replace(/\{\{\s*receipt_id\s*\}\}/g, vars.receipt_id);
+    .replace(/\{\{\s*merchant\s*\}\}/g, () => vars.merchant)
+    .replace(/\{\{\s*amount\s*\}\}/g, () => vars.amount)
+    .replace(/\{\{\s*receipt_id\s*\}\}/g, () => vars.receipt_id);
 }
 
-function txRow(chain: string, hash: string | null): DetailRow | null {
+function txRow(chain: Chain, hash: string | null): DetailRow | null {
   if (!hash) return null;
-  const url = getExplorerUrl(chain, hash);
+  const url = explorerTxUrl(chain, hash);
   return {
     label: 'Transaction',
     html: true,
     value: `<a href="${safeUrl(url)}" style="color:${COLOR.brand};text-decoration:none;font-family:${FONT_MONO};">${escapeHtml(truncateAddress(hash))}</a>`,
   };
-}
-
-function capitalise(s: string): string {
-  return s.charAt(0).toUpperCase() + s.slice(1);
 }
 
 /** Whole days from now until `iso`, floored at zero. */
@@ -88,7 +85,7 @@ export function renderReceiptEmail(
     { label: 'Description', value: payment?.description || 'Payment' },
     { label: 'Amount paid', value: `${amount} ${coin.symbol}`, strong: true },
     { label: 'Currency', value: `${coin.symbol} — ${coin.name}` },
-    { label: 'Network', value: capitalise(receipt.chain) },
+    { label: 'Network', value: networkLabel(receipt.chain) },
     { label: 'Receipt', value: receipt.id, mono: true },
   ];
   const tx = settings.include_tx_link ? txRow(receipt.chain, receipt.tx_hash) : null;
@@ -134,11 +131,11 @@ export function renderReceiptEmail(
       `Amount paid: ${amount} ${coin.symbol}`,
       `Currency:    ${coin.symbol} (${coin.name})`,
       `Paid on:     ${formatDate(paidAt)}`,
-      `Network:     ${capitalise(receipt.chain)}`,
+      `Network:     ${networkLabel(receipt.chain)}`,
       payment?.description ? `Description: ${payment.description}` : null,
       `Receipt:     ${receipt.id}`,
       receipt.tx_hash && settings.include_tx_link
-        ? `Transaction: ${getExplorerUrl(receipt.chain, receipt.tx_hash)}`
+        ? `Transaction: ${explorerTxUrl(receipt.chain, receipt.tx_hash)}`
         : null,
       ``,
       `View full receipt: ${receiptLink}`,
@@ -195,7 +192,7 @@ export function renderInvoiceEmail(
       ? callout(`<strong>Past due.</strong> This invoice was due on ${escapeHtml(due)}.`, 'danger')
       : days <= 3
         ? callout(`<strong>Due ${days === 0 ? 'today' : `in ${days} day${days === 1 ? '' : 's'}`}</strong> — ${escapeHtml(due)}.`, 'warning')
-        : callout(`Payable in ${escapeHtml(coin.symbol)} on ${escapeHtml(coin.networks.map(capitalise).join(', '))}.`, 'neutral');
+        : callout(`Payable in ${escapeHtml(coin.symbol)} on ${escapeHtml(coin.networks.map(networkLabel).join(', '))}.`, 'neutral');
 
   const rows: DetailRow[] = [
     { label: 'Invoice', value: invoice.id, mono: true },
@@ -281,8 +278,8 @@ export type ClaimEmailKind = 'ready' | 'reminder' | 'expiring' | 'claimed';
  * The claim-link email.
  *
  * This one carries the most risk of being mistaken for a scam — it tells
- * someone they have money waiting and asks them to follow a link and connect a
- * wallet. The copy leans hard on naming the original payment so the recipient
+ * someone they have money waiting and asks them to follow a link and give a
+ * wallet address. The copy leans hard on naming the original payment so the recipient
  * can place it, and never asks for a seed phrase or private key.
  */
 export function renderClaimLinkEmail(
@@ -295,7 +292,7 @@ export function renderClaimLinkEmail(
   const amount = `${formatAmount(refund.amount, coin.symbol)} ${coin.symbol}`;
   const link = refund.claim_link
     ? (refund.claim_link.startsWith('http') ? refund.claim_link : `${baseUrl}${refund.claim_link}`)
-    : `${baseUrl}/r/${refund.id}`;
+    : `${baseUrl}/claim/${refund.id}`;
   const expires = refund.claim_expires_at ? formatDay(refund.claim_expires_at) : null;
   const days = refund.claim_expires_at ? daysUntil(refund.claim_expires_at) : null;
   const isClaimed = kind === 'claimed';
@@ -318,13 +315,13 @@ export function renderClaimLinkEmail(
     ready: `${escapeHtml(brand.merchantName)} has issued you a refund. Choose the wallet address you would like it sent to, and we will send it there.`,
     reminder: `You have an unclaimed refund from ${escapeHtml(brand.merchantName)}. It takes about a minute to claim.`,
     expiring: `Your refund from ${escapeHtml(brand.merchantName)} has not been claimed yet and the link is about to expire.`,
-    claimed: `Your refund has been sent on-chain. It should already be in your wallet.`,
+    claimed: `Your refund has been sent and confirmed on-chain. It is in your wallet.`,
   }[kind];
 
   const rows: DetailRow[] = [
     { label: 'Refund amount', value: amount, strong: true },
     { label: 'Currency', value: `${coin.symbol} — ${coin.name}` },
-    { label: 'Network', value: capitalise(refund.chain) },
+    { label: 'Network', value: networkLabel(refund.chain) },
     { label: 'Reason', value: refund.reason || 'Refund' },
     { label: 'Reference', value: refund.payment_intent_id, mono: true },
   ];
@@ -336,15 +333,15 @@ export function renderClaimLinkEmail(
   const urgency = isClaimed
     ? callout('This refund is complete. No further action is needed.', 'positive')
     : kind === 'expiring'
-      ? callout(`<strong>Expires ${days === 0 ? 'today' : `in ${days} day${days === 1 ? '' : 's'}`}.</strong> After that the funds return to ${escapeHtml(brand.merchantName)} and you will need to contact them.`, 'danger')
+      ? callout(`<strong>Expires ${days === 0 ? 'today' : `in ${days} day${days === 1 ? '' : 's'}`}.</strong> After that the link stops working and you will need to contact ${escapeHtml(brand.merchantName)}.`, 'danger')
       : expires
-        ? callout(`Claim this by <strong>${escapeHtml(expires)}</strong>. After that the link stops working and the funds return to ${escapeHtml(brand.merchantName)}.`, 'warning')
+        ? callout(`Claim this by <strong>${escapeHtml(expires)}</strong>. After that the link stops working. ${escapeHtml(brand.merchantName)} sends the money once you have chosen an address.`, 'warning')
         : '';
 
   const safetyNote = isClaimed
     ? ''
     : callout(
-        `<strong>Staying safe:</strong> claiming only ever asks you to connect a wallet and pick a receiving address. We will never ask for your seed phrase, private key, or a payment to release these funds.`,
+        `<strong>Staying safe:</strong> claiming only ever asks for the address to send to. We will never ask for your seed phrase, private key, or a payment to release these funds.`,
         'neutral',
       );
 
@@ -387,18 +384,18 @@ export function renderClaimLinkEmail(
       ``,
       `Refund amount: ${amount}`,
       `Currency:      ${coin.symbol} (${coin.name})`,
-      `Network:       ${capitalise(refund.chain)}`,
+      `Network:       ${networkLabel(refund.chain)}`,
       `Reason:        ${refund.reason || 'Refund'}`,
       `Reference:     ${refund.payment_intent_id}`,
       expires && !isClaimed ? `Claim before:  ${expires}` : null,
       refund.claimed_at ? `Claimed on:    ${formatDate(refund.claimed_at)}` : null,
-      refund.tx_hash ? `Transaction:   ${getExplorerUrl(refund.chain, refund.tx_hash)}` : null,
+      refund.tx_hash ? `Transaction:   ${explorerTxUrl(refund.chain, refund.tx_hash)}` : null,
       ``,
       isClaimed ? null : `Claim your refund: ${link}`,
       isClaimed ? null : ``,
       isClaimed
         ? null
-        : `Staying safe: claiming only asks you to connect a wallet and choose a receiving address. We will never ask for your seed phrase, private key, or a payment to release these funds.`,
+        : `Staying safe: claiming only ever asks for the address to send to. We will never ask for your seed phrase, private key, or a payment to release these funds.`,
       ``,
       `You are receiving this because ${brand.merchantName} issued a refund for a payment you made.`,
     ]),
@@ -428,7 +425,7 @@ export function renderPaymentLinkEmail(
     { label: 'For', value: link.name },
     { label: 'Amount', value: amount ?? 'You choose', strong: true },
     { label: 'Currency', value: `${coin.symbol} — ${coin.name}` },
-    { label: 'Pay on', value: link.chains.map(capitalise).join(', ') },
+    { label: 'Pay on', value: link.chains.map(networkLabel).join(', ') },
   ];
 
   const sections = [
@@ -449,7 +446,7 @@ export function renderPaymentLinkEmail(
     `, { tight: true }),
     section(
       callout(
-        `Payment settles directly to ${escapeHtml(brand.merchantName)} on-chain, usually within a minute. You will get a receipt by email once it confirms.`,
+        `Payment settles directly to ${escapeHtml(brand.merchantName)} on-chain, usually within a minute.`,
         'neutral',
       ),
       { tight: true },
@@ -477,7 +474,7 @@ export function renderPaymentLinkEmail(
       `For:      ${link.name}`,
       `Amount:   ${amount ?? 'You choose'}`,
       `Currency: ${coin.symbol} (${coin.name})`,
-      `Pay on:   ${link.chains.map(capitalise).join(', ')}`,
+      `Pay on:   ${link.chains.map(networkLabel).join(', ')}`,
       ``,
       note ? `Note: ${note}` : null,
       ``,
@@ -485,5 +482,29 @@ export function renderPaymentLinkEmail(
       ``,
       `You are receiving this because ${brand.merchantName} sent you a payment request.`,
     ]),
+  };
+}
+
+// ---------------------------------------------------------------------------
+// Account messages
+// ---------------------------------------------------------------------------
+
+const PLATFORM: EmailBrand = { ...DEFAULT_BRAND, merchantName: 'Chain Payments', supportEmail: null };
+
+/** A short message with one button: invitations, resets and confirmations. */
+export function renderNotice(to: string, n: {
+  subject: string; heading: string; body: string; button: string; url: string; note: string; why: string;
+}): RenderedEmail {
+  return {
+    to, subject: n.subject, preheader: n.body,
+    html: shell({
+      brand: PLATFORM, preheaderText: n.body, title: n.subject, why: n.why,
+      sections: [
+        section(`${heading(n.heading)}<div style="height:14px;"></div>${paragraph(escapeHtml(n.body))}`),
+        section(`${button(n.button, n.url, PLATFORM.brandColor)}${fallbackLink(n.url)}`, { tight: true }),
+        section(callout(escapeHtml(n.note), 'neutral'), { tight: true }),
+      ].join(''),
+    }),
+    text: plainText([n.heading, '', n.body, '', `${n.button}: ${n.url}`, '', n.note, '', n.why]),
   };
 }

@@ -85,7 +85,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
         heading: 'What your customer sees',
         body: [
           'They open the link, connect a wallet, approve the stablecoin, and pay. On Base the whole thing usually finishes in a couple of seconds.',
-          'If they enter an email at checkout, they get a receipt automatically once the payment confirms.',
+          'After paying, they can enter an email address to get a receipt.',
         ],
       },
       {
@@ -257,14 +257,14 @@ export const HELP_ARTICLES: HelpArticle[] = [
   {
     slug: 'email-receipts',
     title: 'Sending email receipts',
-    summary: 'Automatic receipts, resending them, and what to do about bounces.',
+    summary: 'Automatic receipts, sending them again, and what to do when one fails.',
     category: 'invoicing',
     readMinutes: 2,
     sections: [
       {
         heading: 'Automatic receipts',
         body: [
-          'With auto-send enabled in Settings → Receipts, every confirmed payment triggers a receipt to the email captured at checkout. If no email was captured, nothing is sent.',
+          'With automatic receipts on in Settings → Receipts, a customer who enters their email after paying gets a receipt once the payment confirms. Without an address, nothing is sent. Confirm your own email address first: we send nothing to customers until you do.',
         ],
       },
       {
@@ -272,14 +272,14 @@ export const HELP_ARTICLES: HelpArticle[] = [
         bullets: [
           'From name and reply-to address.',
           'Subject line, using {{merchant}}, {{amount}}, and {{receipt_id}}.',
-          'A footer message, an on-chain transaction link, and an optional PDF attachment.',
+          'A footer message and a link to the transaction. The receipt page can be printed or saved as a PDF.',
         ],
       },
       {
         heading: 'Resending and failures',
         body: [
-          'Open any succeeded payment to see the receipt panel: whether it was sent, delivered, or opened, how many attempts were made, and the reason if it bounced.',
-          'A bounce usually means a typo in the address. Use Resend and correct the email there.',
+          'Open any succeeded payment to see whether its receipt was sent, and the reason if it failed. Settings → Emails lists everything sent from your account.',
+          'We can see that an email was sent, not that it was opened. If a customer has nothing, check the address and use Resend.',
         ],
       },
     ],
@@ -361,18 +361,18 @@ export const HELP_ARTICLES: HelpArticle[] = [
       {
         heading: 'Keys',
         body: [
-          'Live and test keys are separate. Test keys never touch real funds, so build against them first.',
+          'Make a key under Developer → API keys. This site runs on test networks, so nothing you do with a key touches real funds.',
         ],
         bullets: [
           'Keep secret keys server-side only — never ship them to a browser or mobile app.',
-          'Rotate a key immediately if it may have leaked; the old one stops working at once.',
+          'If a key may have leaked, delete it and make another; the old one stops working at once.',
         ],
       },
       {
         heading: 'Webhooks',
         body: [
-          'Register an endpoint under Developers and choose which events to receive. We sign every delivery, so verify the signature before trusting the payload.',
-          'Respond with a 2xx quickly and do slow work afterwards. We retry failures with backoff, and repeated failures surface in your Action Center.',
+          'Register an endpoint under Developer → Webhooks and choose which events to receive. We sign every delivery, so verify the signature before trusting the payload.',
+          'Respond with a 2xx quickly and do slow work afterwards. We retry failures, waiting longer each time. Developer → Deliveries shows every attempt.',
         ],
       },
       {
@@ -414,22 +414,24 @@ export const HELP_ARTICLES: HelpArticle[] = [
   {
     slug: 'who-can-access-what',
     title: 'Team roles and access',
-    summary: 'What Owner, Admin, and Viewer can each do.',
+    summary: 'What each role can do.',
     category: 'security',
     readMinutes: 2,
     sections: [
       {
         heading: 'Roles',
         bullets: [
-          'Owner — full access including billing, team management, and wallet configuration. Cannot be removed.',
-          'Admin — day-to-day operations: payments, refunds, invoices, payouts. Cannot change settlement wallets or remove the owner.',
-          'Viewer — read-only. Useful for accountants and support staff who need visibility without the ability to move money.',
+          'Owner — everything, including settlement wallets. Cannot be removed.',
+          'Admin — everything except settlement wallets, other admins, and the owner.',
+          'Finance — payments, invoices, refunds, and payouts. Cannot change settings or make API keys.',
+          'Developer — webhooks, logs, and read-only API keys. Cannot move money.',
+          'Viewer — read-only. Useful for accountants and support staff.',
         ],
       },
       {
         heading: 'Protecting the account',
         body: [
-          'Enable two-factor authentication for everyone with Admin or Owner access. Review the team list periodically and remove anyone who has left.',
+          'Ask everyone with Owner, Admin, or Finance access to turn on two-factor in Settings → Security. Review the team list periodically and remove anyone who has left.',
         ],
       },
     ],
@@ -443,7 +445,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
     sections: [
       {
         body: [
-          'The Action Center collects everything across the platform that needs a decision — failed payments, overdue invoices, expiring holds and claim links, flagged wallets, webhook failures, and incomplete onboarding.',
+          'The Action Center collects everything across the platform that needs a decision — failed payments, overdue invoices, expiring holds and claim links, flagged wallets, and incomplete onboarding.',
         ],
       },
       {
@@ -498,7 +500,7 @@ export const HELP_FAQS: FaqItem[] = [
   {
     question: 'Is there a test mode?',
     answer:
-      'Yes. Switch to Test in the sidebar to use testnet funds and test API keys. Nothing in test mode touches real money, and test data is kept separate from live data.',
+      'The whole site runs on test networks right now, so every payment uses test money with no value. The Testing page in the developer docs says where to get some.',
   },
   {
     question: 'A refund claim link expired. What now?',

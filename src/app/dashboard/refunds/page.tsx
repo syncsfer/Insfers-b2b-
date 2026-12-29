@@ -15,10 +15,9 @@ import { Modal } from '@/components/ui/modal';
 import { getStatusSummary } from '@/components/ui/status-explainer';
 import { StatusPill } from '@/components/ui/status-pill';
 import { TransferDialog } from '@/components/transfer-dialog';
-import { useAccountInfo } from '@/lib/account';
+import { useMail, useSettings } from '@/lib/account';
 import { formatAmount, getCoin } from '@/lib/currencies';
 import { renderClaimLinkEmail } from '@/lib/email';
-import { DEFAULT_BRAND } from '@/lib/email/theme';
 import { usePayments } from '@/lib/records';
 import { explorerTxUrl, networkLabel } from '@/lib/settlement';
 import { usedOf, useRefunds } from '@/lib/transfers';
@@ -226,8 +225,9 @@ function RefundDetail({ refund: r, real, onClose, onSign, onCancel }: {
   const [preview, setPreview] = useState(false);
   const { run, busy } = useAction();
   const copy = useCopy();
-  const { account } = useAccountInfo();
-  const merchantName = account?.businessName ?? DEFAULT_BRAND.merchantName;
+  const { brand } = useSettings();
+  const { merchantName } = brand;
+  const autoMail = useMail();
   const url = r.claim_link ? `${window.location.origin}${r.claim_link}` : null;
   const amount = `${formatAmount(r.amount, r.currency)} ${r.currency}`;
   const mail = `mailto:${encodeURIComponent(r.recipient_email ?? '')}?subject=${encodeURIComponent(`Your ${amount} refund from ${merchantName}`)}&body=${encodeURIComponent(
@@ -276,10 +276,10 @@ function RefundDetail({ refund: r, real, onClose, onSign, onCancel }: {
               <div className="mt-2 flex flex-wrap gap-2">
                 <Button small icon={Copy} onClick={() => copy(url, 'Claim link')}>Copy link</Button>
                 <a href={mail} className="inline-flex items-center gap-1.5 rounded-lg border border-gray-200 px-3 py-1.5 text-xs font-medium text-gray-700 hover:bg-gray-50"><Mail size={12} /> Write email</a>
-                <Button small tone="plain" onClick={() => setPreview(true)}>Preview email design</Button>
+                <Button small tone="plain" onClick={() => setPreview(true)}>{autoMail.on ? 'Send by email' : 'Preview email design'}</Button>
               </div>
               <p className="mt-2 text-[11px] text-gray-400">
-                Send it to {r.recipient_email ?? 'the customer'} yourself. Whoever opens it first chooses the address, so check with the customer before you sign.
+                Only share it with {r.recipient_email ?? 'the customer'}. Whoever opens it first chooses the address, so check with the customer before you sign.
               </p>
             </div>
           )}
@@ -300,7 +300,8 @@ function RefundDetail({ refund: r, real, onClose, onSign, onCancel }: {
         open={preview}
         onClose={() => setPreview(false)}
         title="Claim link email"
-        email={preview ? renderClaimLinkEmail(r, 'ready', window.location.origin, { ...DEFAULT_BRAND, merchantName }) : null}
+        send={real && r.recipient_email ? { kind: 'refund', id: r.id, to: r.recipient_email } : undefined}
+        email={preview ? renderClaimLinkEmail(r, 'ready', window.location.origin, brand) : null}
       />
     </>
   );

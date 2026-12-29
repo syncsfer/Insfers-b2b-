@@ -7,6 +7,7 @@ import { fromTokenUnits, type EvmChain } from '@/lib/settlement';
 import type { Currency, HoldRecord } from '@/types';
 import { newServerId } from './auth';
 import { query } from './db';
+import { holdChanged } from './notify';
 
 /**
  * Holds live in an escrow contract. This table keeps what the merchant asked
@@ -57,9 +58,20 @@ async function refresh(r: Row) {
     });
     if (payer === zeroAddress) return;
     const minor = (v: bigint) => fromTokenUnits(v, r.currency, HOLD_TOKEN_DECIMALS);
-    await query(
-      'update holds set payer = $2, expires_at = $3, captured = $4, released = $5 where id = $1',
+    // Compared with the row as it was locked, so two readers cannot announce the same change.
+    const [now] = await query<Row & { was_paid: boolean; was_captured: string; was_released: string }>(
+      `with was as (select id, payer, captured, released from holds where id = $1 for update)
+       update holds h set payer = $2, expires_at = $3, captured = $4, released = $5 from was, users u
+       where h.id = was.id and u.id = h.user_id
+       returning h.*, u.business_name, was.payer is not null as was_paid, was.captured as was_captured, was.released as was_released`,
       [r.id, payer, new Date(Number(expiresAt) * 1000), minor(captured), minor(released)]);
+    if (!now) return;
+    const changes = [
+      !now.was_paid && 'funded' as const,
+      Number(now.captured) > Number(now.was_captured) && 'captured' as const,
+      Number(now.released) > Number(now.was_released) && 'released' as const,
+    ].filter(c => c !== false);
+    if (changes.length) holdChanged(now.user_id, toHold(now), changes);
   } catch {
     // Before the contract is on this network there is nothing to read.
   }

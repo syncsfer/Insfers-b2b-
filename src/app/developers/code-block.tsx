@@ -1,107 +1,53 @@
 'use client';
 
-import { useState } from 'react';
+import { useState, useSyncExternalStore } from 'react';
 import { Check, Copy } from 'lucide-react';
 import { cn } from '@/lib/utils';
 
-/**
- * A dark code panel with a copy button.
- *
- * Docs are read to be copied from, so the copy affordance is always present
- * rather than appearing on hover — on touch there is no hover to reveal it.
- */
-export function CodeBlock({
-  source,
-  label,
-  className,
-}: {
-  source: string;
-  label?: string;
-  className?: string;
-}) {
+const never = () => () => {};
+/** Swaps `{{base}}` for the address this site is really at. */
+export function useBase() {
+  const base = useSyncExternalStore(never, () => window.location.origin, () => 'https://YOUR_SITE');
+  return (text: string) => text.replaceAll('{{base}}', base);
+}
+
+export interface Sample { id?: string; label: string; source: string }
+
+/** Code with a copy button, and a tab for each sample when there are several. */
+export function CodeBlock({ samples, className }: { samples: Sample[]; className?: string }) {
+  const [active, setActive] = useState(0);
   const [copied, setCopied] = useState(false);
-
-  const copy = () => {
-    navigator.clipboard.writeText(source);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
-  };
-
+  const withBase = useBase();
+  const source = withBase(samples[active].source);
   return (
-    <div className={cn('rounded-xl bg-gray-900 overflow-hidden', className)}>
-      <div className="flex items-center justify-between px-4 py-2 border-b border-white/10">
-        <span className="text-[11px] font-medium text-gray-400">{label ?? 'Example'}</span>
+    <div className={cn('overflow-hidden rounded-xl bg-gray-900', className)}>
+      <div className="flex items-center justify-between border-b border-white/10 px-2 py-1.5">
+        <div className="flex items-center gap-0.5">
+          {samples.map((s, i) => samples.length > 1 ? (
+            <button
+              key={s.label} onClick={() => setActive(i)} aria-pressed={i === active}
+              className={cn('rounded-md px-2.5 py-1 text-[11px] font-medium', i === active ? 'bg-white/10 text-white' : 'text-gray-400 hover:text-gray-200')}
+            >
+              {s.label}
+            </button>
+          ) : <span key={s.label} className="px-2.5 py-1 text-[11px] font-medium text-gray-400">{s.label}</span>)}
+        </div>
         <button
-          onClick={copy}
-          className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-medium text-gray-400 hover:text-white hover:bg-white/10"
-          aria-label="Copy code"
+          onClick={() => { navigator.clipboard.writeText(source); setCopied(true); setTimeout(() => setCopied(false), 1600); }}
+          className="inline-flex items-center gap-1.5 rounded-md px-2 py-1 text-[11px] font-medium text-gray-400 hover:bg-white/10 hover:text-white"
         >
-          {copied ? <Check size={12} className="text-green-400" /> : <Copy size={12} />}
-          {copied ? 'Copied' : 'Copy'}
+          {copied ? <Check size={12} className="text-green-400" /> : <Copy size={12} />} {copied ? 'Copied' : 'Copy'}
         </button>
       </div>
-      <pre className="p-4 overflow-x-auto">
-        <code className="text-[12.5px] leading-relaxed font-mono text-gray-300 whitespace-pre">
-          {source}
-        </code>
-      </pre>
+      <pre className="overflow-x-auto p-4"><code className="whitespace-pre font-mono text-[12.5px] leading-relaxed text-gray-300">{source}</code></pre>
     </div>
   );
 }
 
-/** Same panel, with one tab per language. */
-export function CodeTabs({
-  samples,
-  label,
-}: {
-  samples: { id: string; label: string; source: string }[];
-  label?: string;
-}) {
-  const [active, setActive] = useState(samples[0]?.id);
-  const [copied, setCopied] = useState(false);
-  const current = samples.find(s => s.id === active) ?? samples[0];
-
-  if (!current) return null;
-
-  const copy = () => {
-    navigator.clipboard.writeText(current.source);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1600);
-  };
-
-  return (
-    <div className="rounded-xl bg-gray-900 overflow-hidden">
-      <div className="flex items-center justify-between px-2 py-1.5 border-b border-white/10">
-        <div className="flex items-center gap-0.5">
-          {samples.map(s => (
-            <button
-              key={s.id}
-              onClick={() => setActive(s.id)}
-              className={cn(
-                'px-2.5 py-1 rounded-md text-[11px] font-medium transition-colors',
-                s.id === current.id ? 'bg-white/10 text-white' : 'text-gray-400 hover:text-gray-200',
-              )}
-            >
-              {s.label}
-            </button>
-          ))}
-        </div>
-        <div className="flex items-center gap-2 pr-1">
-          {label && <span className="text-[11px] text-gray-500">{label}</span>}
-          <button
-            onClick={copy}
-            className="inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-[11px] font-medium text-gray-400 hover:text-white hover:bg-white/10"
-            aria-label="Copy code"
-          >
-            {copied ? <Check size={12} className="text-green-400" /> : <Copy size={12} />}
-          </button>
-        </div>
-      </div>
-      <pre className="p-4 overflow-x-auto">
-        <code className="text-[12.5px] leading-relaxed font-mono text-gray-300 whitespace-pre">
-          {current.source}
-        </code>
-      </pre>
-    </div>
-  );
+/** Text where `backticks` mean code. */
+export function Prose({ children }: { children: string }) {
+  const withBase = useBase();
+  return withBase(children).split('`').map((part, i) => (i % 2
+    ? <code key={i} className="break-words rounded bg-gray-100 px-1 py-0.5 font-mono text-[0.88em] text-gray-800">{part}</code>
+    : part));
 }

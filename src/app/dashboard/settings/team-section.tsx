@@ -6,14 +6,14 @@ import {
   Crown, AlertTriangle, Check, RotateCcw, Ban, Users, X,
 } from 'lucide-react';
 import { Modal } from '@/components/ui/modal';
-import { useToast } from '@/components/ui/toast';
 import { formatRelativeTime, formatDate } from '@/lib/utils';
 import { mockTeamMembers } from '@/lib/mock-data';
-import { useCollection, newId } from '@/lib/use-collection';
+import { useAccountInfo, useMail } from '@/lib/account';
+import { api } from '@/lib/api';
+import { useRecords, useRefresh } from '@/lib/records';
+import { RANK } from '@/lib/roles';
+import { useAction, useCopy } from '@/components/ui/form';
 import type { TeamMember, TeamRole, MemberStatus } from '@/types';
-
-/** The signed-in user, so we can prevent self-destructive actions. */
-const CURRENT_USER_ID = 'tm_001';
 
 interface RoleSpec {
   id: TeamRole;
@@ -28,48 +28,38 @@ interface RoleSpec {
 
 export const ROLES: RoleSpec[] = [
   {
-    id: 'owner',
-    name: 'Owner',
-    summary: 'Full control, including billing and settlement wallets.',
-    rank: 4,
-    can: ['Everything an Admin can do', 'Change settlement wallets', 'Manage billing', 'Transfer ownership', 'Delete the account'],
+    id: 'owner', name: 'Owner', rank: RANK.owner,
+    summary: 'Full control, including where the business is paid.',
+    can: ['Everything an Admin can do', 'Change settlement wallets'],
     cannot: ['Be removed or demoted by anyone else'],
     chip: 'bg-purple-50 text-purple-700 border-purple-200',
   },
   {
-    id: 'admin',
-    name: 'Admin',
-    summary: 'Day-to-day operations and team management.',
-    rank: 3,
-    can: ['Issue refunds and payouts', 'Send money', 'Manage invoices and catalog', 'Invite and remove members below Admin', 'Configure agents'],
-    cannot: ['Change settlement wallets', 'Manage billing', 'Remove the Owner'],
+    id: 'admin', name: 'Admin', rank: RANK.admin,
+    summary: 'Day-to-day operations, settings and the team.',
+    can: ['Prepare and sign refunds, sends and payouts', 'Manage links, invoices, catalog and plans', 'Change settings, API keys and agents', 'Invite and remove people below Admin'],
+    cannot: ['Change settlement wallets', 'Remove the Owner or another Admin'],
     chip: 'bg-blue-50 text-blue-700 border-blue-200',
   },
   {
-    id: 'finance',
-    name: 'Finance',
-    summary: 'Money movement without account administration.',
-    rank: 2,
-    can: ['Issue refunds', 'Send money and payouts', 'Create and send invoices', 'Export reports'],
-    cannot: ['Manage team members', 'Change settlement wallets', 'Manage API keys'],
+    id: 'finance', name: 'Finance', rank: RANK.finance,
+    summary: 'Money in and out, without account administration.',
+    can: ['Prepare and sign refunds, sends and payouts', 'Manage links, invoices, catalog and plans'],
+    cannot: ['Change settings, API keys or agents', 'Change settlement wallets', 'Manage the team'],
     chip: 'bg-emerald-50 text-emerald-700 border-emerald-200',
   },
   {
-    id: 'developer',
-    name: 'Developer',
+    id: 'developer', name: 'Developer', rank: RANK.developer,
     summary: 'Integration work without access to funds.',
-    rank: 2,
-    can: ['Manage API keys and webhooks', 'Use test mode freely', 'Read payments and logs'],
-    cannot: ['Move funds or issue refunds', 'Manage team members', 'Change settlement wallets'],
+    can: ['Manage webhooks and read logs', 'Create read-only API keys', 'View everything else'],
+    cannot: ['Create full API keys', 'Prepare refunds or transfers', 'Change settings or the team'],
     chip: 'bg-amber-50 text-amber-700 border-amber-200',
   },
   {
-    id: 'viewer',
-    name: 'Viewer',
+    id: 'viewer', name: 'Viewer', rank: RANK.viewer,
     summary: 'Read-only. Good for accountants and support staff.',
-    rank: 1,
-    can: ['View payments, refunds, and invoices', 'Export reports'],
-    cannot: ['Move funds', 'Change any setting', 'Manage team members'],
+    can: ['View payments, refunds, invoices and reports'],
+    cannot: ['Change anything'],
     chip: 'bg-gray-100 text-gray-700 border-gray-200',
   },
 ];
@@ -101,8 +91,14 @@ const STATUS_STYLE: Record<MemberStatus, string> = {
 };
 
 export function TeamSection() {
-  const { toast } = useToast();
-  const { items: members, add, update, remove } = useCollection<TeamMember>('team', mockTeamMembers);
+  const { items: members, real, add, update, remove } = useRecords<TeamMember>('team', mockTeamMembers);
+  const { account } = useAccountInfo();
+  const mail = useMail();
+  const refresh = useRefresh();
+  const copy = useCopy();
+  const { run, busy } = useAction();
+  /** Shown after inviting, because it is the only time the link can be read. */
+  const [invited, setInvited] = useState<{ email: string; url: string; emailed: boolean; reason: string | null } | null>(null);
 
   const [search, setSearch] = useState('');
   const [roleFilter, setRoleFilter] = useState<TeamRole | 'all'>('all');
@@ -115,7 +111,8 @@ export function TeamSection() {
   const [inviteName, setInviteName] = useState('');
   const [inviteRole, setInviteRole] = useState<TeamRole>('viewer');
 
-  const currentUser = members.find(m => m.id === CURRENT_USER_ID);
+  const isMe = (m: TeamMember) => (account ? m.user_id === account.person.id : m.id === 'tm_001');
+  const currentUser = members.find(isMe);
   const myRank = currentUser ? roleSpec(currentUser.role).rank : 0;
 
   const active = members.filter(m => m.status === 'active');
@@ -145,22 +142,22 @@ export function TeamSection() {
 
   /** You cannot act on the Owner, on yourself, or on someone at or above your rank. */
   const canManage = (m: TeamMember) =>
-    m.role !== 'owner' && m.id !== CURRENT_USER_ID && roleSpec(m.role).rank < myRank;
+    m.role !== 'owner' && !isMe(m) && roleSpec(m.role).rank < myRank;
 
-  const sendInvite = () => {
-    add({
-      id: newId('tm'),
-      name: inviteName || inviteEmail.split('@')[0],
-      email: inviteEmail,
-      role: inviteRole,
-      status: 'invited',
-      two_factor_enabled: false,
-      last_active_at: null,
-      invited_by: currentUser?.name ?? null,
-      invite_expires_at: new Date(Date.now() + 72 * 3600_000).toISOString(),
-      created_at: new Date().toISOString(),
+  const sendInvite = async (person: Pick<TeamMember, 'email' | 'name' | 'role'>) => {
+    const ok = await run(async () => {
+      if (!real) {
+        await add({
+          ...person, status: 'invited', two_factor_enabled: false, last_active_at: null, invited_by: currentUser?.name ?? null,
+          invite_expires_at: new Date(Date.now() + 72 * 3600_000).toISOString(),
+        });
+        return;
+      }
+      const made = await api<{ url: string; emailed: boolean; reason: string | null }>('/api/data/team', 'POST', person);
+      setInvited({ ...made, email: person.email });
+      await refresh();
     });
-    toast(`Invitation sent to ${inviteEmail}`);
+    if (!ok) return;
     setInviteOpen(false);
     setInviteEmail(''); setInviteName(''); setInviteRole('viewer');
   };
@@ -222,12 +219,7 @@ export function TeamSection() {
               {unprotected.length === 1 ? 'this account' : 'any of these accounts'} would be enough
               to send payments.
             </p>
-            <button
-              onClick={() => toast(`Reminder sent to ${unprotected.length} member${unprotected.length === 1 ? '' : 's'}`)}
-              className="mt-2 text-[13px] font-medium text-amber-900 underline underline-offset-2"
-            >
-              Ask them to enable it
-            </button>
+            <p className="mt-2 text-[13px] text-amber-900">Ask them to turn it on in Settings, Security.</p>
           </div>
         </div>
       )}
@@ -276,7 +268,7 @@ export function TeamSection() {
           )}
           {filtered.map(m => {
             const spec = roleSpec(m.role);
-            const isYou = m.id === CURRENT_USER_ID;
+            const isYou = isMe(m);
             const manageable = canManage(m);
 
             return (
@@ -326,7 +318,7 @@ export function TeamSection() {
                 </div>
 
                 {/* Last active */}
-                <div className="hidden w-28 shrink-0 text-[11px] text-gray-400 md:block">
+                <div suppressHydrationWarning className="hidden w-28 shrink-0 text-[11px] text-gray-400 md:block">
                   {m.last_active_at ? formatRelativeTime(m.last_active_at) : 'Never signed in'}
                 </div>
 
@@ -337,8 +329,7 @@ export function TeamSection() {
                       value={m.role}
                       onChange={e => {
                         const next = e.target.value as TeamRole;
-                        update(m.id, { role: next });
-                        toast(`${m.name} is now ${roleSpec(next).name}`);
+                        run(() => update(m.id, { role: next }), `${m.name} is now ${roleSpec(next).name}`);
                       }}
                       className={`w-full rounded-full border px-2 py-1 text-[11px] font-semibold ${spec.chip} focus:outline-none focus:ring-2 focus:ring-blue-500`}
                     >
@@ -358,7 +349,7 @@ export function TeamSection() {
                 <div className="flex w-20 shrink-0 justify-end gap-1">
                   {manageable && m.status === 'active' && (
                     <button
-                      onClick={() => { update(m.id, { status: 'suspended' }); toast(`${m.name} suspended`); }}
+                      onClick={() => run(() => update(m.id, { status: 'suspended' }), `${m.name} suspended`)}
                       title="Suspend access"
                       className="rounded-md p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
                     >
@@ -367,7 +358,7 @@ export function TeamSection() {
                   )}
                   {manageable && m.status === 'suspended' && (
                     <button
-                      onClick={() => { update(m.id, { status: 'active' }); toast(`${m.name} reinstated`); }}
+                      onClick={() => run(() => update(m.id, { status: 'active' }), `${m.name} reinstated`)}
                       title="Restore access"
                       className="rounded-md p-1.5 text-gray-400 hover:bg-gray-100 hover:text-green-600"
                     >
@@ -432,17 +423,14 @@ export function TeamSection() {
                   </span>
                   <div className="flex shrink-0 gap-1">
                     <button
-                      onClick={() => {
-                        update(m.id, { invite_expires_at: new Date(Date.now() + 72 * 3600_000).toISOString() });
-                        toast(`Invitation resent to ${m.email}`);
-                      }}
-                      title="Resend invitation"
+                      onClick={() => sendInvite(m)}
+                      title="New invitation link"
                       className="rounded-md p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
                     >
                       <RotateCcw size={14} />
                     </button>
                     <button
-                      onClick={() => { remove(m.id); toast('Invitation revoked'); }}
+                      onClick={() => run(() => remove(m.id), 'Invitation revoked')}
                       title="Revoke invitation"
                       className="rounded-md p-1.5 text-gray-400 hover:bg-red-50 hover:text-red-600"
                     >
@@ -522,11 +510,11 @@ export function TeamSection() {
               Cancel
             </button>
             <button
-              onClick={sendInvite}
-              disabled={!emailValid || emailTaken}
+              onClick={() => sendInvite({ email: inviteEmail, name: inviteName || inviteEmail.split('@')[0], role: inviteRole })}
+              disabled={!emailValid || emailTaken || busy}
               className="inline-flex items-center gap-2 rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
             >
-              <Mail size={14} /> Send invitation
+              <Mail size={14} /> {mail.on ? 'Send invitation' : 'Create invitation'}
             </button>
           </div>
         }
@@ -612,10 +600,7 @@ export function TeamSection() {
             </button>
             <button
               onClick={() => {
-                if (removing) {
-                  remove(removing.id);
-                  toast(`${removing.name} removed from the team`);
-                }
+                if (removing) run(() => remove(removing.id), `${removing.name} removed from the team`);
                 setRemoving(null);
               }}
               className="inline-flex items-center gap-2 rounded-lg bg-red-600 px-4 py-2 text-sm font-medium text-white hover:bg-red-700"
@@ -629,12 +614,33 @@ export function TeamSection() {
           <div>
             <p className="text-sm leading-relaxed text-gray-700">
               <span className="font-semibold text-gray-900">{removing.name}</span> ({removing.email})
-              will immediately lose access to this account, including any active sessions.
+              will lose access to this business straight away, even where they are signed in now.
             </p>
             <p className="mt-3 text-[13px] leading-relaxed text-gray-500">
-              Records of what they did — payments, refunds, and invoices — are kept for your audit
-              trail and are not deleted.
+              What they made, such as invoices and refunds, stays.
             </p>
+          </div>
+        )}
+      </Modal>
+
+      <Modal
+        open={!!invited}
+        onClose={() => setInvited(null)}
+        title={invited?.emailed ? 'Invitation sent' : 'Send them this link'}
+        footer={<button onClick={() => setInvited(null)} className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700">Done</button>}
+      >
+        {invited && (
+          <div className="space-y-3 text-sm text-gray-700">
+            <p>
+              {invited.emailed
+                ? `We emailed ${invited.email}. You can also send them the link yourself.`
+                : `The invitation for ${invited.email} was not emailed (${invited.reason}). Copy the link and send it to them.`}
+            </p>
+            <div className="flex items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 p-3">
+              <span className="flex-1 truncate font-mono text-xs">{invited.url}</span>
+              <button onClick={() => copy(invited.url, 'Invitation link')} className="text-xs font-medium text-blue-600">Copy</button>
+            </div>
+            <p className="text-xs text-gray-500">It works once, for 72 hours, and is not shown again. Only share it with them.</p>
           </div>
         )}
       </Modal>

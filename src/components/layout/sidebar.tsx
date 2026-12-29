@@ -10,6 +10,7 @@ import {
 } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useAccountInfo } from '@/lib/account';
+import { IS_TESTNET } from '@/lib/settlement';
 import { cn } from '@/lib/utils';
 
 const navItems: { label: string; href: string; icon: React.ElementType }[] = [
@@ -35,13 +36,19 @@ const navItems: { label: string; href: string; icon: React.ElementType }[] = [
 
 export function Sidebar() {
   const pathname = usePathname();
-  const { account } = useAccountInfo();
+  const { account, businesses = [] } = useAccountInfo();
   const name = account?.businessName ?? 'Acme Corp';
 
   // A full load, so nothing of this account stays in memory for the next.
   const signOut = async () => {
     await api('/api/auth/logout', 'POST', {}).catch(() => {});
     window.location.href = '/login';
+  };
+
+  // Likewise a full load: nothing of one business should show in another.
+  const switchTo = async (id: string) => {
+    await api('/api/account/business', 'POST', { id }).catch(() => {});
+    window.location.href = '/dashboard';
   };
 
   return (
@@ -56,17 +63,13 @@ export function Sidebar() {
         </Link>
       </div>
 
-      {/* Mode toggle */}
-      <div className="px-3 pt-3 pb-1">
-        <div className="flex items-center gap-1 p-0.5 bg-gray-100 rounded-lg">
-          <button className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md bg-white shadow-sm text-gray-900">
-            <Zap size={12} /> Live
-          </button>
-          <button className="flex-1 flex items-center justify-center gap-1.5 px-3 py-1.5 text-xs font-medium rounded-md text-gray-500 hover:text-gray-700">
-            <TestTube size={12} /> Test
-          </button>
+      {IS_TESTNET && (
+        <div className="px-3 pt-3 pb-1">
+          <div className="flex items-center justify-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-3 py-1.5 text-xs font-medium text-amber-700">
+            <TestTube size={12} /> Test networks
+          </div>
         </div>
-      </div>
+      )}
 
       {/* Navigation */}
       <nav className="flex-1 px-3 py-4 space-y-0.5 overflow-y-auto">
@@ -115,8 +118,17 @@ export function Sidebar() {
             {name.slice(0, 2).toUpperCase()}
           </div>
           <div className="flex-1 min-w-0">
-            <p className="text-sm font-medium text-gray-900 truncate">{name}</p>
-            <p className="text-[11px] text-gray-500 truncate">{account?.email ?? 'admin@acme.com'}</p>
+            {businesses.length > 1 ? (
+              <select
+                aria-label="Business"
+                value={account?.id}
+                onChange={e => switchTo(e.target.value)}
+                className="w-full truncate bg-transparent text-sm font-medium text-gray-900 focus:outline-none"
+              >
+                {businesses.map(b => <option key={b.id} value={b.id}>{b.name}</option>)}
+              </select>
+            ) : <p className="text-sm font-medium text-gray-900 truncate">{name}</p>}
+            <p className="text-[11px] text-gray-500 truncate">{account?.person.email ?? 'admin@acme.com'}</p>
           </div>
           <button
             onClick={signOut}

@@ -3,7 +3,7 @@
 import { Suspense, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { Plus, Send, Eye, Copy, ExternalLink, CheckCircle2, Bot, Wallet, Package, Search, X, Mail } from 'lucide-react';
+import { Plus, Send, Eye, Copy, ExternalLink, CheckCircle2, Bot, Wallet, Package, Search, X, Mail, Ban } from 'lucide-react';
 import { StatusPill } from '@/components/ui/status-pill';
 import { CoinBadge, Money } from '@/components/ui/coin-badge';
 import { getStatusSummary } from '@/components/ui/status-explainer';
@@ -15,11 +15,13 @@ import { renderInvoiceEmail } from '@/lib/email';
 import { formatRelativeTime, formatDate } from '@/lib/utils';
 import { PayoutFields, payoutNeeds } from '@/components/payout-fields';
 import { usePayoutAddresses } from '@/lib/payout-addresses';
-import { useInvoices, useRecords } from '@/lib/records';
+import { useAction } from '@/components/ui/form';
+import { useMail, useSettings } from '@/lib/account';
+import { useInvoices, useRecords, useStatus } from '@/lib/records';
 import { payableChains } from '@/lib/settlement';
 import { mockAgents, mockCatalogItems, mockCatalogCategories } from '@/lib/mock-data';
 import { newId } from '@/lib/use-collection';
-import type { CatalogCategory, CatalogItem, Invoice, InvoiceItem, Currency } from '@/types';
+import type { AIAgent, CatalogCategory, CatalogItem, Invoice, InvoiceItem, Currency } from '@/types';
 import { formatAmount, getCoin } from '@/lib/currencies';
 import { CurrencySelect, CurrencyHint } from '@/components/ui/currency-select';
 import { useCurrencySettings } from '@/lib/currency-settings';
@@ -51,8 +53,16 @@ function Invoices() {
   const [previewInvoice, setPreviewInvoice] = useState<Invoice | null>(null);
 
   const { items: invoices, real, loading, error, addLocal, create } = useInvoices();
+  const { items: agents } = useRecords<AIAgent>('agents', mockAgents);
   const { payout, setPayout } = usePayoutAddresses();
   const [saving, setSaving] = useState(false);
+  const { settings: saved, brand } = useSettings();
+  const mail = useMail();
+  const status = useStatus();
+  const { run, busy } = useAction();
+  /** What issuing does next depends on whether we email it for them. */
+  const issued = mail.on && saved.emails.invoices ? 'Invoice issued. We are emailing it to your customer' : 'Invoice issued. Copy its link to your customer';
+  const issue = (id: string) => (real ? run(() => status.invoice(id, 'sent'), issued) : Promise.resolve(toast('Sample data can’t be sent')));
   const { settings } = useCurrencySettings();
   const invoiceCurrency = pickedCurrency && settings.enabled.includes(pickedCurrency)
     ? pickedCurrency
@@ -156,8 +166,7 @@ function Invoices() {
           items, memo: description || null, payout,
         });
         setCreatedInvoice({ id: saved, url: `${window.location.origin}/i/${saved}` });
-        // No email service is connected, so say what the merchant has to do.
-        toast(send ? 'Invoice created. Copy its link to your customer' : 'Invoice saved as draft');
+        toast(send ? issued : 'Invoice saved as draft');
       } catch (e) {
         toast(e instanceof Error ? e.message : 'The invoice was not saved. Try again.');
       } finally {
@@ -186,7 +195,7 @@ function Invoices() {
     });
 
     setCreatedInvoice({ id, url });
-    toast(send ? 'Invoice created and sent' : 'Invoice saved as draft');
+    toast(send ? 'Sample invoice created' : 'Sample invoice saved as draft');
   };
 
   const closeCreate = () => {
@@ -239,7 +248,7 @@ function Invoices() {
     {
       key: 'created_by', header: 'Created By', width: '90px',
       render: (inv) => inv.created_by === 'agent' ? (
-        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-purple-50 text-purple-700 border border-purple-200" title={inv.agent_id ? mockAgents.find(a => a.id === inv.agent_id)?.name : 'Agent'}>
+        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-purple-50 text-purple-700 border border-purple-200" title={agents.find(a => a.id === inv.agent_id)?.name ?? 'Agent'}>
           <Bot size={9} /> Agent
         </span>
       ) : (
@@ -267,7 +276,7 @@ function Invoices() {
       render: (inv) => inv.paid_at ? <span className="text-sm text-gray-500">{formatRelativeTime(inv.paid_at)}</span> : <span className="text-gray-300">-</span>,
     },
     {
-      key: 'actions', header: '', width: '110px', align: 'right',
+      key: 'actions', header: '', width: '150px', align: 'right',
       render: (inv) => (
         <div className="flex gap-1 justify-end">
           <Link href={`/i/${inv.id}`} target="_blank" onClick={(e) => e.stopPropagation()} className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400" title="View invoice">
@@ -276,18 +285,23 @@ function Invoices() {
           <button
             onClick={(e) => { e.stopPropagation(); setPreviewInvoice(inv); }}
             className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400"
-            title="Preview the email the customer receives"
+            title="Email this invoice"
           >
             <Mail size={14} />
           </button>
           {inv.status === 'draft' && (
-            <button onClick={(e) => { e.stopPropagation(); toast('Invoice sent'); }} className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400" title="Send invoice">
+            <button disabled={busy} onClick={(e) => { e.stopPropagation(); void issue(inv.id); }} className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400" title="Issue this draft">
               <Send size={14} />
             </button>
           )}
           <button onClick={(e) => { e.stopPropagation(); const url = `${window.location.origin}/i/${inv.id}`; navigator.clipboard.writeText(url); toast('Invoice link copied'); }} className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400" title="Copy link">
             <Copy size={14} />
           </button>
+          {real && inv.status !== 'paid' && inv.status !== 'void' && (
+            <button disabled={busy} onClick={(e) => { e.stopPropagation(); if (window.confirm(`Void ${inv.id}? It can no longer be paid.`)) void run(() => status.invoice(inv.id, 'void'), 'Invoice voided'); }} className="p-1.5 rounded-md hover:bg-red-50 text-gray-400 hover:text-red-600" title="Void invoice">
+              <Ban size={14} />
+            </button>
+          )}
         </div>
       ),
     },
@@ -336,7 +350,7 @@ function Invoices() {
             <div className="flex gap-3">
               <button onClick={closeCreate} className="px-4 py-2 text-sm font-medium text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50">Cancel</button>
               <button onClick={() => handleCreate(false)} disabled={!canCreate} className="px-4 py-2 text-sm font-medium text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50 disabled:opacity-50">Save draft</button>
-              <button onClick={() => handleCreate(true)} disabled={!canCreate} className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50">Send invoice</button>
+              <button onClick={() => handleCreate(true)} disabled={!canCreate} className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50">Issue invoice</button>
             </div>
           )
         }
@@ -365,11 +379,6 @@ function Invoices() {
               <label className="text-sm font-medium text-gray-700">Customer email</label>
               <input type="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="customer@example.com" className="w-full mt-1 px-3 py-2.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
             </div>
-            <div>
-              <label className="text-sm font-medium text-gray-700">Description</label>
-              <input value={description} onChange={e => setDescription(e.target.value)} placeholder="Consulting services" className="w-full mt-1 px-3 py-2.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
-            </div>
-
             <div>
               <label className="text-sm font-medium text-gray-700">Bill in</label>
               <CurrencySelect
@@ -504,7 +513,7 @@ function Invoices() {
             </div>
             <div>
               <label className="text-sm font-medium text-gray-700">Memo (optional)</label>
-              <textarea placeholder="Thank you for your business" className="w-full mt-1 px-3 py-2.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 h-20 resize-none" />
+              <textarea value={description} onChange={e => setDescription(e.target.value)} placeholder="Thank you for your business" className="w-full mt-1 px-3 py-2.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 h-20 resize-none" />
             </div>
           </div>
         )}
@@ -513,6 +522,8 @@ function Invoices() {
         open={!!previewInvoice}
         onClose={() => setPreviewInvoice(null)}
         title="Invoice email"
+        send={previewInvoice && real && previewInvoice.status !== 'draft' && previewInvoice.status !== 'void'
+          ? { kind: 'invoice', id: previewInvoice.id, to: previewInvoice.customer_email } : undefined}
         email={
           previewInvoice
             ? renderInvoiceEmail(
@@ -521,6 +532,7 @@ function Invoices() {
                   : previewInvoice.status === 'overdue' ? 'overdue'
                   : 'sent',
                 typeof window !== 'undefined' ? window.location.origin : '',
+                brand,
               )
             : null
         }

@@ -1,5 +1,7 @@
 import 'server-only';
-import { NextResponse } from 'next/server';
+import { headers } from 'next/headers';
+import { after, NextResponse } from 'next/server';
+import { can, type Permission } from '@/lib/roles';
 import { currentAccount, type Account } from './auth';
 import { hasDatabase } from './db';
 
@@ -25,9 +27,24 @@ export const clientIp = (request: Request) =>
 export const isEmail = (v: unknown): v is string =>
   typeof v === 'string' && v.length <= 254 && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(v);
 
-/** Runs a handler for the signed-in merchant, or refuses. */
-export async function withAccount(handler: (account: Account) => Promise<Response>): Promise<Response> {
+/** Runs a handler for someone signed in whose role allows it, or refuses. */
+export async function withAccount(need: Permission, handler: (account: Account) => Promise<Response>): Promise<Response> {
   if (!hasDatabase()) return noDatabase();
   const account = await currentAccount();
-  return account ? handler(account) : problem(401, 'Sign in to continue');
+  if (!account) return problem(401, 'Sign in to continue');
+  return can(account.role, need) ? handler(account)
+    : problem(403, `Your role (${account.role}) cannot do that. Ask the owner or an admin`);
 }
+
+/** The site's own address, for links in emails, webhooks and API replies. */
+export async function siteUrl(): Promise<string> {
+  const { SITE_URL, VERCEL_PROJECT_PRODUCTION_URL } = process.env;
+  if (SITE_URL) return SITE_URL.replace(/\/$/, '');
+  if (VERCEL_PROJECT_PRODUCTION_URL) return `https://${VERCEL_PROJECT_PRODUCTION_URL}`;
+  const h = await headers();
+  return `${h.get('x-forwarded-proto')?.split(',')[0] ?? 'http'}://${h.get('host')}`;
+}
+
+/** Carries on with something after the reply is sent, so it never slows one down. */
+export const later = (what: string, work: () => Promise<unknown>) =>
+  after(() => work().catch(error => console.error(`[${what}]`, error)));

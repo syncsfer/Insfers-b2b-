@@ -1,8 +1,8 @@
 'use client';
 
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { AlertTriangle, Check, Copy, ExternalLink, Loader2, X, Wallet } from 'lucide-react';
 import { ChainBadge } from '@/components/ui/chain-badge';
 import { formatAmount, getCoin } from '@/lib/currencies';
@@ -80,6 +80,9 @@ function LiveFlow({ session, chain, onLockChange, onPayAgain, settlement }: Live
         chain={chain}
         merchantName={session.merchantName}
       />
+      {phase === 'settled' && session.emailsReceipts && settlement.txHash && (
+        <EmailReceipt session={session} chain={chain} hash={settlement.txHash} />
+      )}
       {phase === 'settled' && (
         <button onClick={onPayAgain} className="block mx-auto text-xs text-gray-400 hover:text-gray-600">
           Make another payment
@@ -94,6 +97,47 @@ function LiveFlow({ session, chain, onLockChange, onPayAgain, settlement }: Live
         </div>
       )}
     </>
+  );
+}
+
+/** Offers a receipt by email. An invoice already knows who to send it to. */
+function EmailReceipt({ session, chain, hash }: { session: CheckoutSession; chain: Chain; hash: string }) {
+  const [email, setEmail] = useState('');
+  const [state, setState] = useState<'idle' | 'busy' | 'sent'>('idle');
+  const [error, setError] = useState('');
+  if (session.customerEmail || state === 'sent') {
+    return <p className="mb-5 rounded-lg border border-green-200 bg-green-50 p-3 text-center text-xs text-green-800">Your receipt goes to {session.customerEmail ?? email}</p>;
+  }
+  const send = async () => {
+    setState('busy'); setError('');
+    // Our own check of the chain can be a few seconds behind the wallet's.
+    for (const wait of [0, 3_000, 5_000, 10_000, 15_000]) {
+      await new Promise(r => setTimeout(r, wait));
+      try {
+        await api('/api/public/receipts', 'POST', { entityId: session.entityId, chain, hash, email });
+        setState('sent');
+        return;
+      } catch (reason) {
+        setError(reason instanceof Error ? reason.message : 'The receipt could not be sent.');
+        if (!(reason instanceof ApiError) || reason.status !== 404) break;
+      }
+    }
+    setState('idle');
+  };
+  return (
+    <form className="mb-5" onSubmit={e => { e.preventDefault(); void send(); }}>
+      <label htmlFor="receipt-email" className="mb-1.5 block text-xs font-medium text-gray-600">Want a receipt by email?</label>
+      <div className="flex gap-2">
+        <input
+          id="receipt-email" type="email" required value={email} onChange={e => setEmail(e.target.value)} placeholder="you@example.com"
+          className="min-w-0 flex-1 rounded-lg border border-gray-200 px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+        />
+        <button disabled={state === 'busy'} className="rounded-lg bg-blue-600 px-3 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50">
+          {state === 'busy' ? 'Sending…' : 'Send'}
+        </button>
+      </div>
+      {error && state === 'idle' && <p className="mt-1.5 text-xs text-red-600">{error}</p>}
+    </form>
   );
 }
 

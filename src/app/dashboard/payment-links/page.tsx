@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { Plus, Copy, ExternalLink, Eye, CheckCircle2, Mail } from 'lucide-react';
+import { Plus, Copy, ExternalLink, Eye, CheckCircle2, Mail, Power } from 'lucide-react';
 import { StatusPill } from '@/components/ui/status-pill';
 import { ChainBadge } from '@/components/ui/chain-badge';
 import { CoinBadge, Money } from '@/components/ui/coin-badge';
@@ -13,7 +13,9 @@ import { useToast } from '@/components/ui/toast';
 import { EmailPreviewModal } from '@/components/ui/email-preview-modal';
 import { renderPaymentLinkEmail } from '@/lib/email';
 import { PayoutFields, payoutNeeds } from '@/components/payout-fields';
-import { usePaymentLinks } from '@/lib/records';
+import { useAction } from '@/components/ui/form';
+import { useSettings } from '@/lib/account';
+import { usePaymentLinks, useStatus } from '@/lib/records';
 import { newId } from '@/lib/use-collection';
 import { getCoin } from '@/lib/currencies';
 import { useCurrencySettings, acceptedNetworks } from '@/lib/currency-settings';
@@ -31,6 +33,9 @@ export default function PaymentLinksPage() {
 
   const { items: links, real, loading, error, addLocal, create } = usePaymentLinks();
   const [saving, setSaving] = useState(false);
+  const { brand } = useSettings();
+  const status = useStatus();
+  const { run, busy } = useAction();
   const { settings } = useCurrencySettings();
 
   // null until the merchant picks — lets the form follow the accepted default
@@ -170,7 +175,7 @@ export default function PaymentLinksPage() {
       ),
     },
     {
-      key: 'actions', header: '', width: '110px', align: 'right',
+      key: 'actions', header: '', width: '140px', align: 'right',
       render: (l) => (
         <div className="flex items-center gap-1 justify-end">
           <Link href={l.url} target="_blank" onClick={e => e.stopPropagation()} className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400" title="Open link">
@@ -179,7 +184,7 @@ export default function PaymentLinksPage() {
           <button
             onClick={(e) => { e.stopPropagation(); setEmailLink(l); }}
             className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400"
-            title="Preview the payment request email"
+            title="Email this link to a customer"
           >
             <Mail size={14} />
           </button>
@@ -190,6 +195,16 @@ export default function PaymentLinksPage() {
           >
             <Copy size={14} />
           </button>
+          {real && (
+            <button
+              disabled={busy}
+              onClick={(e) => { e.stopPropagation(); void run(() => status.link(l.id, !l.active), l.active ? 'Link turned off' : 'Link turned on'); }}
+              className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400"
+              title={l.active ? 'Turn off' : 'Turn on'}
+            >
+              <Power size={14} />
+            </button>
+          )}
         </div>
       ),
     },
@@ -340,10 +355,11 @@ export default function PaymentLinksPage() {
         open={!!emailLink}
         onClose={() => setEmailLink(null)}
         title="Payment request email"
+        send={emailLink && real ? { kind: 'link', id: emailLink.id } : undefined}
         email={
           emailLink
             ? renderPaymentLinkEmail(emailLink, 'customer@example.com', {
-                baseUrl: typeof window !== 'undefined' ? window.location.origin : '',
+                baseUrl: typeof window !== 'undefined' ? window.location.origin : '', brand,
               })
             : null
         }

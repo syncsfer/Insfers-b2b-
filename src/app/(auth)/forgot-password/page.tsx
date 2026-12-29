@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { api } from '@/lib/api';
+import { api, ApiError } from '@/lib/api';
 import { Loader2, ArrowLeft, ArrowRight, KeyRound, MailCheck } from 'lucide-react';
 
 export default function ForgotPasswordPage() {
@@ -10,22 +10,22 @@ export default function ForgotPasswordPage() {
   const [loading, setLoading] = useState(false);
   const [sent, setSent] = useState(false);
 
-  const [unavailable, setUnavailable] = useState(false);
+  const [error, setError] = useState('');
 
   const handleSubmit = async () => {
     if (!email) return;
     setLoading(true);
-    // Real accounts need a real email, and no email service is connected yet.
-    const { database } = await api<{ database: boolean }>('/api/auth/status').catch(() => ({ database: true }));
-    if (database) {
-      setLoading(false);
-      setUnavailable(true);
-      return;
-    }
-    setTimeout(() => {
-      setLoading(false);
+    setError('');
+    try {
+      await api('/api/auth/forgot', 'POST', { email });
       setSent(true);
-    }, 1000);
+    } catch (e) {
+      // Sample mode has no accounts to reset.
+      if (e instanceof ApiError && !e.database) setSent(true);
+      else setError(e instanceof Error ? e.message : 'Something went wrong. Try again.');
+    } finally {
+      setLoading(false);
+    }
   };
 
   if (sent) {
@@ -95,9 +95,9 @@ export default function ForgotPasswordPage() {
         />
       </div>
 
-      {unavailable && (
+      {error && (
         <p role="alert" className="mt-4 rounded-xl border border-amber-200 bg-amber-50/70 px-4 py-3 text-[13px] text-amber-900">
-          Password reset by email isn&rsquo;t available yet. Contact support to regain access.
+          {error}
         </p>
       )}
 

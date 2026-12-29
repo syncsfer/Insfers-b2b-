@@ -3,13 +3,13 @@ import { isEmail, problem, readJson, withAccount } from '@/lib/server/http';
 import { createTransfer, listTransfers, recheckTransfers } from '@/lib/server/transfers';
 import { isAmount, isChain, isCurrency, text } from '@/lib/server/validate';
 
-export const GET = () => withAccount(async account => {
+export const GET = () => withAccount('read', async account => {
   after(() => recheckTransfers(account.id).catch(e => console.error('[transfers]', e)));
   return NextResponse.json({ data: await listTransfers(account.id) });
 });
 
 /** Saves a transfer for the merchant to sign. Nothing moves until they do. */
-export const POST = (request: Request) => withAccount(async account => {
+export const POST = (request: Request) => withAccount('money', async account => {
   const b = await readJson(request);
   const kind = b?.kind;
   if (!b || (kind !== 'send' && kind !== 'refund' && kind !== 'payout')) return problem(400, 'Invalid transfer');

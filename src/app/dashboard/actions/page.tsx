@@ -47,7 +47,7 @@ function Card({ action: a, dismissed, onToggle }: { action: Action; dismissed: b
       <div className="min-w-0 flex-1">
         <h3 className="text-sm font-semibold text-gray-900">{a.title} <span className={`ml-1 rounded-full border px-2 py-0.5 text-[11px] capitalize ${COLORS[a.priority]}`}>{a.priority}</span></h3>
         <p className="mt-0.5 text-[13px] text-gray-500">{a.description}</p>
-        <p className="mt-1 text-xs text-gray-400">{formatRelativeTime(a.at)}{a.amount !== null && <span className="ml-3 font-medium text-gray-700">{formatAmount(a.amount, a.currency)} {a.currency}</span>}</p>
+        <p suppressHydrationWarning className="mt-1 text-xs text-gray-400">{formatRelativeTime(a.at)}{a.amount !== null && <span className="ml-3 font-medium text-gray-700">{formatAmount(a.amount, a.currency)} {a.currency}</span>}</p>
       </div>
       <Button small tone="plain" icon={Check} busy={busy} onClick={() => run(onToggle)}>{dismissed ? 'Restore' : 'Dismiss'}</Button>
       <Link href={a.href} className="inline-flex items-center gap-1 rounded-lg border border-blue-200 bg-blue-50 px-3 py-1.5 text-xs font-medium text-blue-700">Open <ArrowRight size={12} /></Link>

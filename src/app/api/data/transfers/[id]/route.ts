@@ -6,7 +6,7 @@ import { isChain, readHash } from '@/lib/server/validate';
 type Context = { params: Promise<{ id: string }> };
 
 /** The merchant's browser reporting the transaction they signed. Checked on-chain. */
-export const POST = (request: Request, { params }: Context) => withAccount(async account => {
+export const POST = (request: Request, { params }: Context) => withAccount('money', async account => {
   const { id } = await params;
   const body = await readJson(request);
   const hash = isChain(body?.chain) ? readHash(body.hash, body.chain) : null;
@@ -17,7 +17,7 @@ export const POST = (request: Request, { params }: Context) => withAccount(async
   return NextResponse.json({ status }, { status: status === 'confirming' ? 202 : 200 });
 });
 
-export const DELETE = (_: Request, { params }: Context) => withAccount(async account =>
+export const DELETE = (_: Request, { params }: Context) => withAccount('money', async account =>
   await cancelTransfer(account.id, (await params).id)
     ? NextResponse.json({ ok: true })
     : problem(409, 'It has already been sent or canceled'));

@@ -8,6 +8,7 @@ import { usePublicItem } from '@/lib/records';
 import { payableChains } from '@/lib/settlement';
 import { decodeLink } from '@/lib/portable-link';
 import { mockPaymentLinks, mockInvoices, mockPayments } from '@/lib/mock-data';
+import type { PublicBrand } from '@/lib/settings';
 import type { Chain, Currency, Invoice, PaymentIntent, PaymentLink, PayoutAddresses } from '@/types';
 
 /**
@@ -29,6 +30,9 @@ export interface CheckoutSession {
   /** The payment link / invoice / payment intent this session settles. */
   entityId: string;
   merchantName: string;
+  brand: PublicBrand | null;
+  /** Whether the merchant emails receipts to payers who leave an address. */
+  emailsReceipts: boolean;
   /** Where funds actually go: the link's own wallets, else the merchant's. */
   payout: PayoutAddresses;
   description: string;
@@ -90,6 +94,8 @@ interface Collections {
   payout: PayoutAddresses;
   /** Set only for records read from the database. */
   merchantName?: string;
+  brand?: PublicBrand;
+  emailsReceipts?: boolean;
   enabledCurrencies: Currency[];
   networksFor: (currency: Currency) => Chain[];
 }
@@ -102,7 +108,7 @@ export function resolveSession(sessionId: string, data: Collections): ResolvedSe
   if (!parsed) return fail('malformed');
   const { entityId, amount: amountFromUrl } = parsed;
 
-  let base: Omit<CheckoutSession, 'id' | 'stored' | 'chains'> & { chains: Chain[] };
+  let base: Omit<CheckoutSession, 'id' | 'stored' | 'brand' | 'emailsReceipts' | 'chains'> & { chains: Chain[] };
 
   if (entityId.startsWith('pl_')) {
     const link = data.links.find(l => l.id === entityId);
@@ -172,7 +178,7 @@ export function resolveSession(sessionId: string, data: Collections): ResolvedSe
   const chains = base.chains.filter(c => data.networksFor(base.currency).includes(c));
   if (chains.length === 0) return fail('no_network');
 
-  return { session: { ...base, id: sessionId, stored: !!data.merchantName, chains }, problem: null };
+  return { session: { ...base, id: sessionId, stored: !!data.merchantName, brand: data.brand ?? null, emailsReceipts: !!data.emailsReceipts, chains }, problem: null };
 }
 
 /** Resolves a session against the same stores the dashboard writes to. */
@@ -195,7 +201,7 @@ export function useCheckoutSession(sessionId: string, linkData: string | null = 
           invoices: item.kind === 'invoice' ? [item.invoice] : [],
           payments: [],
           payout: to,
-          merchantName: item.merchantName,
+          merchantName: item.merchantName, brand: item.brand, emailsReceipts: item.emailsReceipts,
           enabledCurrencies: [currency],
           networksFor: () => item.kind === 'link' ? item.link.chains : payableChains(currency, to),
         });

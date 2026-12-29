@@ -133,8 +133,8 @@ export default function SecurityPage() {
           />
           <FeatureCard
             icon={Fingerprint}
-            title="Wallet-based authentication"
-            description="No passwords to steal. Users authenticate with their crypto wallet — the most secure form of digital identity, backed by public-key cryptography."
+            title="Wallet-signed transactions"
+            description="Only the wallet that holds the money can move it. Signing in to the dashboard is separate, and can be protected with two-factor codes."
             accent="orange"
           />
           <FeatureCard
@@ -146,7 +146,7 @@ export default function SecurityPage() {
           <FeatureCard
             icon={Database}
             title="No sensitive data storage"
-            description="We don't store credit card numbers, bank accounts, or private keys. All payment data lives on-chain, and API keys are hashed with one-way encryption."
+            description="We don't store credit card numbers, bank accounts, or private keys. Passwords and API keys are stored only as one-way hashes."
             accent="green"
           />
         </div>
@@ -260,13 +260,13 @@ export default function SecurityPage() {
                 </div>
               </div>
               <p className="text-sm text-gray-500 mb-4">
-                All webhook deliveries are signed with your unique secret key using HMAC-SHA256. Verify every event is authentic before processing — preventing replay attacks and spoofed notifications.
+                All webhook deliveries are signed with your unique secret key using HMAC-SHA256. Verify that every event is authentic before processing, and that it was sent just now.
               </p>
               <div className="bg-gray-900 rounded-lg p-4 font-mono text-xs text-green-400 leading-relaxed overflow-x-auto">
                 <div className="text-gray-500">{'// Verify webhook signature'}</div>
-                <div>const sig = req.headers[&apos;x-chain-signature&apos;];</div>
-                <div>const hash = hmac(secret, req.body);</div>
-                <div>if (sig === hash) {'{ /* trusted */ }'}</div>
+                <div>const [t, v1] = parse(req.headers[&apos;chain-signature&apos;]);</div>
+                <div>const hash = hmacSha256(secret, t + &apos;.&apos; + rawBody);</div>
+                <div>if (safeEqual(v1, hash)) {'{ /* trusted */ }'}</div>
               </div>
             </div>
           </div>
@@ -299,7 +299,7 @@ export default function SecurityPage() {
             <div>
               <h3 className="text-sm font-semibold text-gray-900 mb-1">GDPR Compliant</h3>
               <p className="text-sm text-gray-500 leading-relaxed">
-                Minimal data collection by design. We store only what&apos;s necessary for platform operation — wallet addresses and transaction references. No personal data at rest.
+                Minimal data collection by design. We store what&apos;s necessary to run your account: contact details, wallet addresses, transaction references, and the customer emails you or they enter.
               </p>
             </div>
           </div>
@@ -485,8 +485,8 @@ export default function SecurityPage() {
                   { title: 'Customer risk scoring', desc: 'Automated risk scoring (low / medium / high) for every customer wallet based on on-chain activity.' },
                   { title: 'Block suspicious wallets', desc: 'One-click ability to block wallets flagged as suspicious, preventing further transactions.' },
                   { title: 'Real-time webhooks', desc: 'Get instant notifications for every payment event — never miss a transaction or status change.' },
-                  { title: 'API key management', desc: 'Separate test and live API keys with granular permissions. Rotate keys instantly if compromised.' },
-                  { title: 'Role-based access', desc: 'Owner, Admin, and Viewer roles for team members with fine-grained dashboard access control.' },
+                  { title: 'API key management', desc: 'Full or read-only API keys, shown once and stored hashed. Delete one and it stops working at once.' },
+                  { title: 'Role-based access', desc: 'Owner, Admin, Finance, Developer, and Viewer roles, checked on the server for every request.' },
                 ].map(item => (
                   <div key={item.title} className="bg-white border border-gray-200 rounded-lg p-4 flex items-start gap-3">
                     <CheckCircle2 size={16} className="text-blue-600 mt-0.5 shrink-0" />

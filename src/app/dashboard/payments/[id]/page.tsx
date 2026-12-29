@@ -20,10 +20,12 @@ import { useToast } from '@/components/ui/toast';
 import { formatDate, formatRelativeTime, truncateAddress } from '@/lib/utils';
 import { formatAmount } from '@/lib/currencies';
 import { same, useCustomers } from '@/lib/customers';
-import { usePayments } from '@/lib/records';
+import { useMail } from '@/lib/account';
+import { useReceipts } from '@/lib/receipts';
+import { usePayments, useRecords, useSendEmail } from '@/lib/records';
 import { explorerTxUrl, networkLabel } from '@/lib/settlement';
-import { mockTimeline, mockAgents, mockReceipts } from '@/lib/mock-data';
-import type { PaymentIntent, ReceiptStatus, TimelineEvent } from '@/types';
+import { mockTimeline, mockAgents } from '@/lib/mock-data';
+import type { AIAgent, PaymentIntent, ReceiptStatus, TimelineEvent } from '@/types';
 
 const receiptStatusMeta: Record<ReceiptStatus, { label: string; icon: React.ElementType; className: string }> = {
   sent:      { label: 'Sent',        icon: Send,          className: 'text-blue-700 bg-blue-50 border-blue-200' },
@@ -61,19 +63,27 @@ function PaymentDetail({ payment, real }: { payment: PaymentIntent; real: boolea
   const [sendReceiptOpen, setSendReceiptOpen] = useState(false);
   const [receiptEmail, setReceiptEmail] = useState('');
 
-  const receipt = mockReceipts.find(r => r.payment_intent_id === payment.id);
+  const receipt = useReceipts().get(payment.id);
+  const mail = useMail();
+  const sendEmail = useSendEmail();
+  const { run, busy } = useAction();
+  const { items: agents } = useRecords<AIAgent>('agents', mockAgents);
   const receiptStatus: ReceiptStatus = receipt?.status ?? 'not_sent';
   const receiptMeta = receiptStatusMeta[receiptStatus];
   const canSendReceipt = payment.status === 'succeeded';
   const emailValid = /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(receiptEmail);
 
   const openSendReceipt = () => {
-    setReceiptEmail(receipt?.customer_email ?? payment.customer_email ?? '');
+    setReceiptEmail(receipt?.email ?? payment.customer_email ?? '');
     setSendReceiptOpen(true);
   };
 
-  /** There is no mail service yet, so the merchant sends it from their own email app. */
-  const handleSendReceipt = () => {
+  /** Until email is set up, the merchant sends it from their own email app. */
+  const handleSendReceipt = async () => {
+    if (mail.on) {
+      if (await run(() => sendEmail('receipt', payment.id, receiptEmail), `Receipt sent to ${receiptEmail}`)) setSendReceiptOpen(false);
+      return;
+    }
     const body = [
       `Thank you for your payment of ${formatAmount(payment.amount, payment.currency)} ${payment.currency}.`, '',
       `Payment: ${payment.id}`, `Date: ${new Date(payment.created_at).toLocaleString()}`, `Network: ${networkLabel(payment.chain)}`,
@@ -180,36 +190,24 @@ function PaymentDetail({ payment, real }: { payment: PaymentIntent; real: boolea
                 <div className="space-y-2 text-xs">
                   <div className="flex items-center justify-between">
                     <span className="text-gray-500">Recipient</span>
-                    <span className="text-gray-900 font-medium truncate ml-2">{receipt.customer_email}</span>
+                    <span className="text-gray-900 font-medium truncate ml-2">{receipt.email}</span>
                   </div>
-                  {receipt.sent_at && (
+                  {receipt.at && (
                     <div className="flex items-center justify-between">
                       <span className="text-gray-500">Sent</span>
-                      <span className="text-gray-700">{formatRelativeTime(receipt.sent_at)}</span>
+                      <span className="text-gray-700">{formatRelativeTime(receipt.at)}</span>
                     </div>
                   )}
-                  {receipt.opened_at && (
-                    <div className="flex items-center justify-between">
-                      <span className="text-gray-500">Opened</span>
-                      <span className="text-gray-700">{formatRelativeTime(receipt.opened_at)}</span>
-                    </div>
-                  )}
-                  {receipt.attempts > 1 && (
-                    <div className="flex items-center justify-between">
-                      <span className="text-gray-500">Attempts</span>
-                      <span className="text-gray-700">{receipt.attempts}</span>
-                    </div>
-                  )}
-                  {receipt.error_message && (
+                  {receipt.error && (
                     <div className="bg-red-50 border border-red-200 rounded-lg p-2.5 mt-2 flex items-start gap-2">
                       <AlertTriangle size={12} className="text-red-500 mt-0.5 shrink-0" />
-                      <p className="text-[11px] text-red-700">{receipt.error_message}</p>
+                      <p className="text-[11px] text-red-700">{receipt.error}</p>
                     </div>
                   )}
                 </div>
               ) : (
                 <p className="text-xs text-gray-500">
-                  Opens a ready-to-send receipt in your email app.
+                  {mail.on ? 'Not sent yet.' : 'Opens a ready-to-send receipt in your email app.'}
                 </p>
               )}
 
@@ -335,7 +333,7 @@ function PaymentDetail({ payment, real }: { payment: PaymentIntent; real: boolea
                             href="/dashboard/agents"
                             className="text-xs text-purple-600 hover:text-purple-800 font-medium"
                           >
-                            {mockAgents.find(a => a.id === payment.agent_id)?.name || payment.agent_id}
+                            {agents.find(a => a.id === payment.agent_id)?.name || payment.agent_id}
                           </a>
                         )}
                       </>
@@ -376,7 +374,7 @@ function PaymentDetail({ payment, real }: { payment: PaymentIntent; real: boolea
                         View receipt
                       </a>
                       <button
-                        onClick={() => copyToClipboard(payment.receipt_url!, 'Receipt link')}
+                        onClick={() => copyToClipboard(new URL(payment.receipt_url!, window.location.origin).href, 'Receipt link')}
                         className="text-gray-300 hover:text-gray-500"
                       >
                         <Copy size={13} />
@@ -407,10 +405,10 @@ function PaymentDetail({ payment, real }: { payment: PaymentIntent; real: boolea
             </button>
             <button
               onClick={handleSendReceipt}
-              disabled={!emailValid}
+              disabled={!emailValid || busy}
               className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50"
             >
-              <Send size={14} /> Open in email app
+              <Send size={14} /> {mail.on ? 'Send receipt' : 'Open in email app'}
             </button>
           </div>
         }
@@ -451,9 +449,9 @@ function PaymentDetail({ payment, real }: { payment: PaymentIntent; real: boolea
             )}
           </div>
 
-          {receipt && receipt.sent_at && (
+          {receipt?.at && (
             <p className="text-xs text-gray-500">
-              Last sent {formatRelativeTime(receipt.sent_at)} &middot; {receipt.attempts} attempt{receipt.attempts === 1 ? '' : 's'}
+              Last tried {formatRelativeTime(receipt.at)}, to {receipt.email}
             </p>
           )}
         </div>

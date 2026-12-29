@@ -17,6 +17,8 @@ import type { Chain, Invoice, PaymentIntent, PaymentLink } from '@/types';
  */
 const REFRESH_MS = 5_000;
 
+import type { PublicItem } from '@/lib/server/records';
+
 export interface Records<T> {
   items: T[];
   /** Real records from the database, not samples. */
@@ -116,10 +118,6 @@ export function useRefresh() {
   return useCallback(() => client.invalidateQueries({ queryKey: ['records'] }), [client]);
 }
 
-export type PublicItem =
-  | { kind: 'link'; link: PaymentLink; merchantName: string }
-  | { kind: 'invoice'; invoice: Invoice; merchantName: string };
-
 /** A link or invoice as its payer sees it. `item` is null when it is not stored. */
 export function usePublicItem(id: string | null) {
   const query = useQuery({
@@ -171,4 +169,25 @@ export async function reportPayment(entityId: string, chain: Chain, hash: string
       if (error instanceof ApiError && error.status < 500 && error.status !== 429) return;
     }
   }
+}
+
+/** Changes the state of something the account issued, then rereads the lists. */
+export function useStatus() {
+  const refresh = useRefresh();
+  return {
+    invoice: async (id: string, status: 'sent' | 'void') => { await api(`/api/data/invoice-status/${id}`, 'PATCH', { status }); await refresh(); },
+    link: async (id: string, active: boolean) => { await api(`/api/data/link-status/${id}`, 'PATCH', { active }); await refresh(); },
+  };
+}
+
+/** Sends one email to a customer now. */
+export function useSendEmail() {
+  const refresh = useRefresh();
+  return async (kind: 'receipt' | 'invoice' | 'refund' | 'link', id: string, to?: string, note?: string) => {
+    try {
+      await api('/api/data/emails', 'POST', { kind, id, to, note });
+    } finally {
+      await refresh();
+    }
+  };
 }

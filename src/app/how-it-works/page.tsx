@@ -481,16 +481,16 @@ export default function HowItWorksPage() {
             </div>
             <div className="p-6 space-y-4">
               <p className="text-sm text-gray-600 leading-relaxed">
-                Integrate payments in minutes with our RESTful API. If you&apos;ve used Stripe, you&apos;ll feel at home. Create payments, manage invoices, and listen for events — all via API.
+                Create payment links, invoices, refunds and transfers from your own server, and hear about every payment by webhook.
               </p>
               <div className="space-y-2.5">
                 {[
-                  '13 RESTful API endpoints for full platform access',
-                  'Webhook events for real-time payment notifications',
-                  'Test and live API keys with separate environments',
-                  'React hooks (wagmi) for direct smart contract interaction',
-                  'On-chain event indexing — no polling needed',
-                  'Comprehensive error handling and idempotency',
+                  'One key, plain JSON, and a reference for every endpoint',
+                  'A webhook for payments, invoices, refunds and more',
+                  'Signed webhooks, retried when your server is down',
+                  'A sandbox that sends real requests on test networks',
+                  'Keys with limits for AI agents',
+                  'Safe retries with idempotency keys',
                 ].map(item => (
                   <div key={item} className="flex items-start gap-2.5">
                     <CheckCircle2 size={15} className="text-orange-500 mt-0.5 shrink-0" />
@@ -499,10 +499,10 @@ export default function HowItWorksPage() {
                 ))}
               </div>
               <div className="bg-gray-900 rounded-lg p-4 mt-4 font-mono text-xs text-green-400 leading-relaxed overflow-x-auto">
-                <div className="text-gray-500">{'// Create a payment in one API call'}</div>
-                <div>POST /api/payments</div>
-                <div>{'{'} &quot;amount&quot;: 10000, &quot;chain&quot;: &quot;base&quot; {'}'}</div>
-                <div className="text-gray-500 mt-1">{'// → { id: "pi_abc", checkout_url: "..." }'}</div>
+                <div className="text-gray-500">{'// Create a payment link in one request'}</div>
+                <div>POST /api/v1/payment_links</div>
+                <div>{'{'} &quot;name&quot;: &quot;Order 42&quot;, &quot;amount&quot;: 10000, &quot;currency&quot;: &quot;USDC&quot; {'}'}</div>
+                <div className="text-gray-500 mt-1">{'// → { "id": "pl_...", "url": "..." }'}</div>
               </div>
             </div>
           </div>

@@ -6,7 +6,7 @@ import { isChain } from '@/lib/server/validate';
 import type { EvmChain } from '@/lib/settlement';
 
 /** Circle's fee for a route (?from&to&units), or how far a transfer has got (?id). */
-export const GET = (request: Request) => withAccount(async account => {
+export const GET = (request: Request) => withAccount('read', async account => {
   const q = new URL(request.url).searchParams;
   const id = q.get('id');
   try {

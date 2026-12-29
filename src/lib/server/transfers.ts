@@ -3,7 +3,8 @@ import { tokenAddressFor } from '@/lib/settlement';
 import type { Chain, Currency, Transfer, TransferDetails, TransferKind } from '@/types';
 import { newServerId } from './auth';
 import { getRecord } from './collections';
-import { query, transaction } from './db';
+import { paged, query, transaction, type Page } from './db';
+import { transferChanged } from './notify';
 import { readAddress } from './validate';
 import { verifyPayment } from './verify-payment';
 
@@ -33,9 +34,13 @@ const toTransfer = (r: Row): Transfer => ({
   confirmed_at: r.confirmed_at?.toISOString() ?? null,
 });
 
-export async function listTransfers(userId: string): Promise<Transfer[]> {
+export async function listTransfers(
+  userId: string, page: Page = {}, kinds: TransferKind[] = ['send', 'refund', 'payout'],
+): Promise<Transfer[]> {
+  const p = paged('transfers', 't', page, 1000);
   return (await query<Row>(
-    'select * from transfers where user_id = $1 order by created_at desc limit 1000', [userId])).map(toTransfer);
+    `select t.* from transfers t where t.user_id = $1 and t.kind = any($5) and ${p.where} ${p.order}`,
+    [userId, ...p.values, kinds])).map(toTransfer);
 }
 
 export interface NewTransfer {
@@ -57,6 +62,12 @@ export interface NewTransfer {
 
 /** Saves a transfer to be signed, or says why it cannot be. */
 export async function createTransfer(userId: string, t: NewTransfer): Promise<Transfer | string> {
+  const result = await prepare(userId, t);
+  if (typeof result !== 'string') transferChanged(userId, result, 'created');
+  return result;
+}
+
+async function prepare(userId: string, t: NewTransfer): Promise<Transfer | string> {
   if (t.kind === 'send') {
     if (!t.chain || !t.currency) return 'Choose a currency and a network';
     if (!tokenAddressFor(t.currency, t.chain)) return `${t.currency} cannot be sent on that network yet`;
@@ -152,9 +163,10 @@ async function settle(row: Row, hash: string): Promise<Reported> {
       [row.id, hash]);
     return 'invalid';
   }
-  await query(
+  const [done] = await query<Row>(
     `update transfers set status = 'completed', hash = $2, from_address = $3, confirmed_at = $4
-     where id = $1 and status <> 'completed'`, [row.id, hash, verdict.from, verdict.at]);
+     where id = $1 and status <> 'completed' returning *`, [row.id, hash, verdict.from, verdict.at]);
+  if (done) transferChanged(done.user_id, toTransfer(done), 'completed');
   return 'completed';
 }
 
@@ -196,10 +208,11 @@ export async function claimRefund(id: string, address: unknown): Promise<'claime
   if (!row) return 'closed';
   const to = readAddress(address, row.chain);
   if (!to) return 'bad_address';
-  const done = await query(
+  const [done] = await query<Row>(
     `update transfers set to_address = $2, details = details || $3
      where id = $1 and to_address is null and status = 'ready' and details->>'method' = 'claimable'
-       and (details->>'claimExpiresAt')::timestamptz > now() returning id`,
+       and (details->>'claimExpiresAt')::timestamptz > now() returning *`,
     [id, to, JSON.stringify({ claimedAt: new Date().toISOString() })]);
-  return done.length ? 'claimed' : 'closed';
+  if (done) transferChanged(done.user_id, toTransfer(done), 'claimed');
+  return done ? 'claimed' : 'closed';
 }

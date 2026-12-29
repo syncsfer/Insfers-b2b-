@@ -330,7 +330,6 @@ export interface ReceiptSettings {
   subject_template: string;
   footer_message: string;
   include_tx_link: boolean;
-  attach_pdf: boolean;
 }
 
 // Team & Access
@@ -340,6 +339,8 @@ export type MemberStatus = 'active' | 'invited' | 'suspended';
 
 export interface TeamMember {
   id: string;
+  /** Their sign-in, once they have joined. */
+  user_id?: string | null;
   name: string;
   email: string;
   role: TeamRole;

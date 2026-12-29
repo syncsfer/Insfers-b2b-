@@ -1,9 +1,13 @@
 'use client';
 
 import { useState } from 'react';
-import { Eye, Code2, Mail } from 'lucide-react';
+import Link from 'next/link';
+import { Eye, Code2, Mail, Send } from 'lucide-react';
 import { Modal } from '@/components/ui/modal';
+import { Button, inputClass, useAction } from '@/components/ui/form';
+import { useAccountInfo, useMail } from '@/lib/account';
 import type { RenderedEmail } from '@/lib/email';
+import { useSendEmail } from '@/lib/records';
 
 /**
  * Shows exactly what a customer will receive.
@@ -17,16 +21,19 @@ export function EmailPreviewModal({
   onClose,
   email,
   title = 'Email preview',
+  send,
 }: {
   open: boolean;
   onClose: () => void;
   email: RenderedEmail | null;
   title?: string;
+  /** Set when the email can be sent from here. */
+  send?: { kind: 'invoice' | 'refund' | 'link'; id: string; to?: string };
 }) {
   const [view, setView] = useState<'html' | 'text'>('html');
 
   return (
-    <Modal open={open} onClose={onClose} title={title} size="lg">
+    <Modal open={open} onClose={onClose} title={title} size="lg" footer={send && email ? <SendNow key={send.id} send={send} onSent={onClose} /> : undefined}>
       {!email ? (
         <p className="py-8 text-center text-sm text-gray-400">Nothing to preview.</p>
       ) : (
@@ -80,5 +87,36 @@ export function EmailPreviewModal({
         </div>
       )}
     </Modal>
+  );
+}
+
+function SendNow({ send, onSent }: { send: { kind: 'invoice' | 'refund' | 'link'; id: string; to?: string }; onSent: () => void }) {
+  const { account } = useAccountInfo();
+  const mail = useMail();
+  const sendEmail = useSendEmail();
+  const { run, busy } = useAction();
+  const [to, setTo] = useState('');
+  const [note, setNote] = useState('');
+  if (!account) return <p className="text-xs text-gray-500">This is sample data, so nothing is sent.</p>;
+  if (!mail.on) {
+    return <p className="text-xs text-gray-500">{mail.reason}. <Link href="/dashboard/settings?tab=emails" className="text-blue-600 hover:underline">See email settings</Link></p>;
+  }
+  const address = send.to ?? to;
+  return (
+    <form
+      className="flex w-full flex-wrap items-center gap-2"
+      onSubmit={async e => {
+        e.preventDefault();
+        if (await run(() => sendEmail(send.kind, send.id, address, note), `Sent to ${address}`)) onSent();
+      }}
+    >
+      {!send.to && (
+        <>
+          <input aria-label="Send to" type="email" required className={`${inputClass} !w-56`} placeholder="customer@example.com" value={to} onChange={e => setTo(e.target.value)} />
+          <input aria-label="Note" className={`${inputClass} !w-56`} placeholder="Add a note (optional)" value={note} onChange={e => setNote(e.target.value)} />
+        </>
+      )}
+      <Button type="submit" icon={Send} busy={busy}>{send.to ? `Send to ${send.to}` : 'Send'}</Button>
+    </form>
   );
 }

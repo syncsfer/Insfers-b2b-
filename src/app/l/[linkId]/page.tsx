@@ -4,6 +4,7 @@ import { useState, use } from 'react';
 import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { Zap, Clock, ShieldCheck, AlertCircle, ExternalLink, Loader2 } from 'lucide-react';
+import { MerchantMark } from '@/components/ui/merchant-mark';
 import { ChainBadge } from '@/components/ui/chain-badge';
 import { useToast } from '@/components/ui/toast';
 import { getCoin, formatAmount } from '@/lib/currencies';
@@ -118,9 +119,7 @@ export default function PublicPaymentLinkPage({ params }: { params: Promise<{ li
             <>
               {/* Merchant header */}
               <div className="bg-white rounded-t-xl border border-gray-200 border-b-0 p-6 text-center">
-                <div className="w-14 h-14 rounded-full bg-blue-100 flex items-center justify-center mx-auto mb-3 text-blue-700 font-bold text-lg">
-                  {merchant.slice(0, 2).toUpperCase()}
-                </div>
+                <div className="mb-3"><MerchantMark name={merchant} brand={item?.brand} /></div>
                 <p className="text-xs font-medium text-gray-500 uppercase tracking-wide">{merchant}</p>
                 <h1 className="text-xl font-bold text-gray-900 mt-1">{link.name}</h1>
               </div>
@@ -177,7 +176,8 @@ export default function PublicPaymentLinkPage({ params }: { params: Promise<{ li
                 <button
                   onClick={handlePay}
                   disabled={paying || (link.amount === null && !customAmount)}
-                  className="w-full h-12 bg-blue-600 text-white text-sm font-semibold rounded-lg hover:bg-blue-700 disabled:opacity-50 flex items-center justify-center gap-2"
+                  style={{ backgroundColor: item?.brand.color ?? '#2563eb' }}
+                  className="w-full h-12 text-white text-sm font-semibold rounded-lg hover:opacity-90 disabled:opacity-50 flex items-center justify-center gap-2"
                 >
                   {paying ? (
                     <>
@@ -196,6 +196,9 @@ export default function PublicPaymentLinkPage({ params }: { params: Promise<{ li
                   <ShieldCheck size={11} />
                   Secured by on-chain {coin.symbol} payments
                 </div>
+                {item?.brand.supportEmail && (
+                  <p className="mt-2 text-center text-[11px] text-gray-400">Questions? <a href={`mailto:${item.brand.supportEmail}`} className="text-blue-600">{item.brand.supportEmail}</a></p>
+                )}
               </div>
             </>
           )}

@@ -1,6 +1,6 @@
 import type {
   PaymentIntent, Refund, Customer, PaymentLink, Invoice,
-  WebhookEndpoint, ApiKey, WebhookLog, TimelineEvent, DashboardKPIs,
+  WebhookLog, TimelineEvent, DashboardKPIs,
   Chain, Hold, Subscription, Plan, ConnectedAccount, Payout,
   ActionItem, AIAgent, AgentAction, Transfer, SavedRecipient,
   Receipt, ReceiptSettings, Currency, CatalogCategory, CatalogItem, ClaimEvent,
@@ -324,48 +324,6 @@ export const mockInvoices: Invoice[] = Array.from({ length: 12 }, (_, i) => {
   };
 }).sort((a, b) => new Date(b.created_at).getTime() - new Date(a.created_at).getTime());
 
-export const mockWebhooks: WebhookEndpoint[] = [
-  {
-    id: 'we_001',
-    url: 'https://api.example.com/webhooks/payments',
-    events: ['payment.succeeded', 'payment.failed', 'refund.created'],
-    active: true,
-    secret: 'whsec_xxxxxxxxxxxxxxxxxxxxx',
-    created_at: randomDate(60),
-    last_delivery_at: randomDate(1),
-    success_rate: 98.5,
-  },
-  {
-    id: 'we_002',
-    url: 'https://hooks.example.com/chain-payments',
-    events: ['payment.succeeded'],
-    active: true,
-    secret: 'whsec_yyyyyyyyyyyyyyyyyyyyy',
-    created_at: randomDate(30),
-    last_delivery_at: randomDate(1),
-    success_rate: 100,
-  },
-];
-
-export const mockApiKeys: ApiKey[] = [
-  {
-    id: 'key_001',
-    name: 'Production Key',
-    key_prefix: 'sk_live_xxxx...xxxx',
-    mode: 'live',
-    created_at: randomDate(90),
-    last_used_at: randomDate(1),
-  },
-  {
-    id: 'key_002',
-    name: 'Test Key',
-    key_prefix: 'sk_test_yyyy...yyyy',
-    mode: 'test',
-    created_at: randomDate(90),
-    last_used_at: randomDate(1),
-  },
-];
-
 seed('mockWebhookLogs');
 export const mockWebhookLogs: WebhookLog[] = Array.from({ length: 30 }, (_, i) => ({
   id: `wl_${i + 1}`,
@@ -631,7 +589,6 @@ export const mockReceiptSettings: ReceiptSettings = {
   subject_template: 'Your receipt from {{merchant}} — {{amount}}',
   footer_message: 'Thank you for your business. Questions? Reply to this email.',
   include_tx_link: true,
-  attach_pdf: true,
 };
 
 seed('mockReceipts');

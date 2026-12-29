@@ -4,11 +4,19 @@ import { useMemo, useState } from 'react';
 import {
   Monitor, Smartphone, Code2, Eye, Mail, Copy, Check, AlertCircle,
 } from 'lucide-react';
+import { Button, useAction } from '@/components/ui/form';
+import { StatusPill } from '@/components/ui/status-pill';
 import { useToast } from '@/components/ui/toast';
+import { useAccountInfo, useCan, useMail, useSettings } from '@/lib/account';
+import { api } from '@/lib/api';
+import { useList } from '@/lib/records';
+import { formatRelativeTime } from '@/lib/utils';
+import type { EmailLog } from '@/lib/server/mail';
+import { Card, Switch } from './parts';
 import { CoinBadge } from '@/components/ui/coin-badge';
 import {
   renderReceiptEmail, renderInvoiceEmail, renderClaimLinkEmail, renderPaymentLinkEmail,
-  DEFAULT_BRAND, type RenderedEmail, type EmailBrand,
+  type RenderedEmail, type EmailBrand,
 } from '@/lib/email';
 import {
   mockReceipts, mockReceiptSettings, mockPayments, mockInvoices, mockRefunds,
@@ -91,7 +99,7 @@ const SAMPLES: Sample[] = [
     id: 'invoice-reminder',
     group: 'Invoices',
     label: 'Invoice reminder',
-    description: 'A nudge as the due date approaches.',
+    description: 'Sent up to 3 days before the due date.',
     render: (brand, currency) =>
       renderInvoiceEmail(
         { ...withCurrency(mockInvoices[0], currency), due_date: new Date(Date.now() + 2 * 86400_000).toISOString() },
@@ -102,7 +110,7 @@ const SAMPLES: Sample[] = [
     id: 'invoice-overdue',
     group: 'Invoices',
     label: 'Invoice overdue',
-    description: 'Sent once the due date has passed.',
+    description: 'Sent the day after the due date.',
     render: (brand, currency) =>
       renderInvoiceEmail(
         { ...withCurrency(mockInvoices[0], currency), due_date: new Date(Date.now() - 6 * 86400_000).toISOString() },
@@ -113,7 +121,7 @@ const SAMPLES: Sample[] = [
     id: 'invoice-paid',
     group: 'Invoices',
     label: 'Invoice paid',
-    description: 'Confirmation once an invoice settles.',
+    description: 'Sent when you email an invoice that is already paid.',
     render: (brand, currency) =>
       renderInvoiceEmail(
         { ...withCurrency(mockInvoices[0], currency), status: 'paid', paid_at: new Date().toISOString() },
@@ -128,24 +136,17 @@ const SAMPLES: Sample[] = [
     render: (brand, currency) => renderClaimLinkEmail(claimSample(currency, 9), 'ready', BASE, brand),
   },
   {
-    id: 'claim-reminder',
-    group: 'Refunds',
-    label: 'Claim reminder',
-    description: 'Sent when a claim link has gone unopened.',
-    render: (brand, currency) => renderClaimLinkEmail(claimSample(currency, 5), 'reminder', BASE, brand),
-  },
-  {
     id: 'claim-expiring',
     group: 'Refunds',
     label: 'Claim expiring',
-    description: 'Final warning before the link lapses and funds return.',
+    description: 'Sent the day before an unused claim link stops working.',
     render: (brand, currency) => renderClaimLinkEmail(claimSample(currency, 1), 'expiring', BASE, brand),
   },
   {
     id: 'claim-claimed',
     group: 'Refunds',
     label: 'Refund complete',
-    description: 'Confirmation once the customer has pulled the funds.',
+    description: 'Sent when the refund is confirmed on-chain.',
     render: (brand, currency) => {
       const base = claimSample(currency, 0);
       return renderClaimLinkEmail(
@@ -172,7 +173,7 @@ function claimSample(currency: Currency, days: number) {
     status: 'awaiting_claim' as const,
     reason: 'Order cancelled before dispatch',
     recipient_email: 'customer@example.com',
-    claim_link: `/r/${source.id}`,
+    claim_link: `/claim/${source.id}`,
     claim_expires_at: new Date(Date.now() + days * 86400_000).toISOString(),
     claimed_at: null,
     claimed_by: null,
@@ -183,7 +184,100 @@ function claimSample(currency: Currency, days: number) {
 const GROUPS = ['Payments', 'Invoices', 'Refunds'] as const;
 const CURRENCIES: Currency[] = ['USDC', 'EURC', 'JPYC', 'HTGC'];
 
-export function EmailsSection({ brand }: { brand: EmailBrand }) {
+/** What each kind in the log means to a merchant. */
+const KIND_LABELS: Record<string, string> = {
+  receipt: 'Receipt', test: 'Test receipt', payment_request: 'Payment request', refund_claim: 'Refund to claim', refund_sent: 'Refund sent',
+  refund_expiring: 'Refund expiring', invoice_sent: 'Invoice', invoice_reminder: 'Invoice reminder', invoice_overdue: 'Invoice overdue',
+  invoice_paid: 'Invoice paid', invite: 'Team invitation', verify: 'Confirm email', reset: 'Password reset',
+};
+
+export function EmailsSection() {
+  const { settings, save } = useSettings();
+  const { run, busy } = useAction();
+  const allowed = useCan('settings');
+  const { emails } = settings;
+  const toggle = (change: Partial<typeof emails>) => run(() => save({ settings: { emails: { ...emails, ...change } } }), 'Saved');
+  return (
+    <div className="space-y-4">
+      <SendingStatus />
+      <Card title="Automatic emails" description="Receipts have their own tab.">
+        <div className="space-y-2">
+          <Switch label="Invoices" hint="Email an invoice to the customer when you issue it, or a subscription bills." disabled={busy || !allowed} checked={emails.invoices} onChange={invoices => toggle({ invoices })} />
+          <Switch label="Invoice reminders" hint="Once before an invoice is due, and once after it is overdue." disabled={busy || !allowed} checked={emails.reminders} onChange={reminders => toggle({ reminders })} />
+          <Switch label="Refunds" hint="When there is a refund to claim, before its link expires, and once it is sent." disabled={busy || !allowed} checked={emails.refunds} onChange={refunds => toggle({ refunds })} />
+        </div>
+      </Card>
+      <Sent />
+      <Gallery />
+    </div>
+  );
+}
+
+function SendingStatus() {
+  const { account } = useAccountInfo();
+  const mail = useMail();
+  const { run, busy } = useAction();
+  const mine = account?.person.id === account?.id;
+  if (mail.on) {
+    return (
+      <div className="flex items-start gap-3 rounded-xl border border-green-200 bg-green-50 p-4 text-sm text-green-900">
+        <Check size={17} className="mt-0.5 shrink-0 text-green-600" />
+        <div>
+          <p className="font-semibold">Email is on</p>
+          {mail.testSender && <p className="mt-1 text-[13px]">It is using a test sender, which only delivers to the address that owns the email service account. Set EMAIL_FROM to an address on your verified domain to reach customers.</p>}
+        </div>
+      </div>
+    );
+  }
+  return (
+    <div className="flex items-start gap-3 rounded-xl border border-amber-300 bg-amber-50 p-4 text-sm text-amber-900">
+      <AlertCircle size={17} className="mt-0.5 shrink-0 text-amber-600" />
+      <div>
+        <p className="font-semibold">{mail.configured ? 'Confirm your email address to start sending' : 'No emails are being sent yet'}</p>
+        {mail.configured ? (
+          <>
+            <p className="mt-1 text-[13px]">Customers get emails in your name, so first show that {account?.email} is yours.{!mine && ' The owner has to do this.'}</p>
+            {mine && <Button small className="mt-3" busy={busy} onClick={() => run(() => api('/api/account/verify', 'POST', {}), `Sent. Open the link in ${account?.email}`)}>Send me the link</Button>}
+          </>
+        ) : (
+          <p className="mt-1 text-[13px]">
+            Whoever runs this site needs to add two settings to its hosting: RESEND_API_KEY, from a free account at resend.com, and EMAIL_FROM,
+            an address on a domain verified there. Never share the key in a message.
+          </p>
+        )}
+      </div>
+    </div>
+  );
+}
+
+function Sent() {
+  const { items, real } = useList<EmailLog>('emails', []);
+  if (!real) return null;
+  return (
+    <Card title="Sent emails" description="The last 300, newest first.">
+      {!items.length ? <p className="text-sm text-gray-400">Nothing has been sent yet.</p> : (
+        <ul className="max-h-80 divide-y divide-gray-100 overflow-y-auto rounded-lg border border-gray-200">
+          {items.map(e => (
+            <li key={e.id} className="flex items-start justify-between gap-4 px-4 py-2.5">
+              <div className="min-w-0">
+                <p className="truncate text-[13px] font-medium text-gray-900">{KIND_LABELS[e.kind] ?? e.kind} to {e.to}</p>
+                <p className="truncate text-xs text-gray-500">{e.subject}</p>
+                {e.error && <p className="mt-0.5 text-xs text-red-600">{e.error}</p>}
+              </div>
+              <div className="shrink-0 text-right">
+                <StatusPill status={e.status === 'sent' ? 'succeeded' : e.status === 'failed' ? 'failed' : 'pending'} size="sm" />
+                <p className="mt-0.5 text-[11px] text-gray-400">{formatRelativeTime(e.created_at)}</p>
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
+    </Card>
+  );
+}
+
+function Gallery() {
+  const { brand } = useSettings();
   const { toast } = useToast();
   const [activeId, setActiveId] = useState(SAMPLES[0].id);
   const [device, setDevice] = useState<'desktop' | 'mobile'>('desktop');
@@ -214,8 +308,7 @@ export function EmailsSection({ brand }: { brand: EmailBrand }) {
       <div>
         <h2 className="text-lg font-semibold text-gray-900 mb-1">Customer emails</h2>
         <p className="text-sm text-gray-500">
-          Every message a customer can receive, rendered with your branding. These use your business
-          name, colour, and support address from the Business tab.
+          Every message a customer can receive, shown with your own name, logo and color.
         </p>
       </div>
 
@@ -357,5 +450,3 @@ export function EmailsSection({ brand }: { brand: EmailBrand }) {
     </div>
   );
 }
-
-export { DEFAULT_BRAND };

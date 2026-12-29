@@ -11,10 +11,11 @@ import { CoinBadge, Money } from '@/components/ui/coin-badge';
 import { DataTable, type Column } from '@/components/ui/data-table';
 import { useToast } from '@/components/ui/toast';
 import { formatRelativeTime, truncateAddress } from '@/lib/utils';
-import { usePayments } from '@/lib/records';
+import { usePayments, useRecords } from '@/lib/records';
 import { explorerTxUrl } from '@/lib/settlement';
-import { mockAgents, mockReceipts } from '@/lib/mock-data';
-import type { PaymentIntent, PaymentStatus } from '@/types';
+import { useReceipts } from '@/lib/receipts';
+import { mockAgents } from '@/lib/mock-data';
+import type { AIAgent, PaymentIntent, PaymentStatus } from '@/types';
 
 const tabs: { label: string; value: PaymentStatus | 'all' }[] = [
   { label: 'All', value: 'all' },
@@ -28,6 +29,8 @@ export default function PaymentsPage() {
   const router = useRouter();
   const { toast } = useToast();
   const { items: payments, loading, error } = usePayments();
+  const { items: agents } = useRecords<AIAgent>('agents', mockAgents);
+  const receipts = useReceipts();
   const [activeTab, setActiveTab] = useState<PaymentStatus | 'all'>('all');
   const [search, setSearch] = useState('');
   const [openMenu, setOpenMenu] = useState<string | null>(null);
@@ -106,7 +109,7 @@ export default function PaymentsPage() {
       header: 'Source',
       width: '70px',
       render: (p) => p.initiated_by === 'agent' ? (
-        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-purple-50 text-purple-700 border border-purple-200" title={p.agent_id ? mockAgents.find(a => a.id === p.agent_id)?.name : 'Agent'}>
+        <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-purple-50 text-purple-700 border border-purple-200" title={agents.find(a => a.id === p.agent_id)?.name ?? 'Agent'}>
           <Bot size={9} /> Agent
         </span>
       ) : (
@@ -121,7 +124,7 @@ export default function PaymentsPage() {
       width: '90px',
       render: (p) => {
         if (p.status !== 'succeeded') return <span className="text-gray-300">-</span>;
-        const receipt = mockReceipts.find(r => r.payment_intent_id === p.id);
+        const receipt = receipts.get(p.id);
         if (!receipt) {
           return <span className="text-[10px] text-gray-400">Not sent</span>;
         }
@@ -135,7 +138,7 @@ export default function PaymentsPage() {
                 : receipt.status === 'pending' ? 'bg-amber-50 text-amber-700 border-amber-200'
                 : 'bg-blue-50 text-blue-700 border-blue-200'
             }`}
-            title={receipt.error_message ?? `Sent to ${receipt.customer_email}`}
+            title={receipt.error ?? `Sent to ${receipt.email}`}
           >
             {failed ? <AlertTriangle size={9} /> : <Mail size={9} />} {receipt.status}
           </span>

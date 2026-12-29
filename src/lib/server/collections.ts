@@ -1,5 +1,6 @@
 import 'server-only';
 import { CATEGORY_ACCENT_NAMES, SUBSCRIPTION_INTERVALS } from '@/lib/catalog-options';
+import type { Permission } from '@/lib/roles';
 import { isEvmAddress, isSolanaAddress } from '@/lib/settlement';
 import { newServerId } from './auth';
 import { query, transaction } from './db';
@@ -156,6 +157,12 @@ export const AGENT_PERMISSIONS = ['create_invoice', 'collect_payment', 'send_pay
 /** Kinds a merchant may only have one of per key. Saving again updates it. */
 const KEYED = ['customers', 'dismissed'];
 const MAX_PER_KIND = 5_000;
+
+/** What it takes to change each kind. Anything not listed is part of selling. */
+const NEEDS: Record<string, Permission> = {
+  recipients: 'money', accounts: 'money', bridges: 'money', agents: 'agents', wallets: 'settings', dismissed: 'read',
+};
+export const needFor = (kind: string): Permission => (Object.hasOwn(NEEDS, kind) ? NEEDS[kind] : 'sell');
 
 export const isKind = (kind: string) => Object.hasOwn(READERS, kind);
 

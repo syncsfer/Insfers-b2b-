@@ -22,7 +22,7 @@ export default function LoginPage() {
   const [show2FA, setShow2FA] = useState(false);
   const [twoFACode, setTwoFACode] = useState('');
 
-  const handleLogin = async () => {
+  const handleLogin = async (code = '') => {
     if (!email || !password) {
       setError('Please enter your email and password');
       return;
@@ -30,7 +30,12 @@ export default function LoginPage() {
     setLoading(true);
     setError('');
     try {
-      await api('/api/auth/login', 'POST', { email, password });
+      const reply = await api<{ twoFactor?: boolean }>('/api/auth/login', 'POST', { email, password, code: code || undefined });
+      if (reply.twoFactor) {
+        setShow2FA(true);
+        setLoading(false);
+        return;
+      }
       window.location.href = '/dashboard';
       return;
     } catch (e) {
@@ -41,28 +46,7 @@ export default function LoginPage() {
         return;
       }
     }
-    setTimeout(() => {
-      setLoading(false);
-      // Simulate a 2FA-enrolled account
-      if (email.includes('2fa')) {
-        setShow2FA(true);
-      } else {
-        router.push('/dashboard');
-      }
-    }, 1000);
-  };
-
-  const handle2FA = () => {
-    if (twoFACode.length !== 6) {
-      setError('Please enter a valid 6-digit code');
-      return;
-    }
-    setLoading(true);
-    setError('');
-    setTimeout(() => {
-      setLoading(false);
-      router.push('/dashboard');
-    }, 1000);
+    router.push('/dashboard');
   };
 
   if (show2FA) {
@@ -72,7 +56,7 @@ export default function LoginPage() {
           Two-factor authentication
         </h1>
         <p className="mt-2 text-[15px] leading-relaxed text-gray-500">
-          Enter the 6-digit code from your authenticator app.
+          Enter the 6-digit code from your authenticator app, or one of your recovery codes.
         </p>
 
         {error && (
@@ -84,19 +68,19 @@ export default function LoginPage() {
 
         <input
           type="text"
-          inputMode="numeric"
+          autoComplete="one-time-code"
           value={twoFACode}
-          onChange={e => setTwoFACode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-          onKeyDown={e => e.key === 'Enter' && handle2FA()}
+          onChange={e => setTwoFACode(e.target.value.trim().slice(0, 11))}
+          onKeyDown={e => e.key === 'Enter' && handleLogin(twoFACode)}
           placeholder="000000"
           autoFocus
-          aria-label="Six-digit verification code"
-          className="mt-6 w-full rounded-xl border border-gray-200 bg-white py-3.5 text-center font-mono text-2xl tracking-[0.5em] text-gray-900 placeholder:text-gray-300 transition-shadow focus:border-blue-500 focus:outline-none focus:ring-4 focus:ring-blue-500/10"
+          aria-label="Verification code"
+          className="mt-6 w-full rounded-xl border border-gray-200 bg-white py-3.5 text-center font-mono text-2xl tracking-[0.2em] text-gray-900 placeholder:text-gray-300 transition-shadow focus:border-blue-500 focus:outline-none focus:ring-4 focus:ring-blue-500/10"
         />
 
         <button
-          onClick={handle2FA}
-          disabled={loading || twoFACode.length !== 6}
+          onClick={() => handleLogin(twoFACode)}
+          disabled={loading || twoFACode.length < 6}
           className={`${primaryBtn} mt-5`}
         >
           {loading && <Loader2 size={15} className="animate-spin" />}
@@ -182,7 +166,7 @@ export default function LoginPage() {
           </div>
         </div>
 
-        <button onClick={handleLogin} disabled={loading} className={`${primaryBtn} !mt-6`}>
+        <button onClick={() => handleLogin()} disabled={loading} className={`${primaryBtn} !mt-6`}>
           {loading && <Loader2 size={15} className="animate-spin" />}
           {loading ? 'Signing in…' : 'Sign in'}
           {!loading && (

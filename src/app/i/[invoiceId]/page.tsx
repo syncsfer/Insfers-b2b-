@@ -2,21 +2,21 @@
 
 import { useState, use } from 'react';
 import Link from 'next/link';
-import { FileText, Download, CheckCircle2, Clock, AlertCircle, Zap, ExternalLink, ShieldCheck, Loader2 } from 'lucide-react';
+import { FileText, Printer, CheckCircle2, Clock, AlertCircle, Zap, ExternalLink, ShieldCheck, Loader2 } from 'lucide-react';
 import { StatusPill } from '@/components/ui/status-pill';
 import { ChainBadge } from '@/components/ui/chain-badge';
-import { useToast } from '@/components/ui/toast';
+import { MerchantMark } from '@/components/ui/merchant-mark';
 import { formatDate, formatDay } from '@/lib/utils';
 import { getCoin, formatAmount } from '@/lib/currencies';
 import { mockInvoices, mockCustomers, mockReceipts } from '@/lib/mock-data';
 import { useCollection } from '@/lib/use-collection';
 import { usePublicItem } from '@/lib/records';
 import { payableChains } from '@/lib/settlement';
+import type { PublicBrand } from '@/lib/settings';
 import type { Chain, Invoice } from '@/types';
 
 export default function PublicInvoicePage({ params }: { params: Promise<{ invoiceId: string }> }) {
   const { invoiceId } = use(params);
-  const { toast } = useToast();
   const [selectedChain, setSelectedChain] = useState<Chain>('base');
   const [paying, setPaying] = useState(false);
 
@@ -36,7 +36,7 @@ export default function PublicInvoicePage({ params }: { params: Promise<{ invoic
 
   if (!invoice) return <InvoiceNotFound failed={failed} />;
 
-  return <InvoiceView invoice={invoice} merchantName={stored ? item!.merchantName : null} selectedChain={selectedChain} setSelectedChain={setSelectedChain} paying={paying} setPaying={setPaying} toast={toast} />;
+  return <InvoiceView invoice={invoice} merchantName={stored ? item!.merchantName : null} brand={item?.brand ?? null} selectedChain={selectedChain} setSelectedChain={setSelectedChain} paying={paying} setPaying={setPaying} />;
 }
 
 function InvoiceNotFound({ failed }: { failed: boolean }) {
@@ -58,7 +58,7 @@ function InvoiceNotFound({ failed }: { failed: boolean }) {
 }
 
 function InvoiceView({
-  invoice, merchantName, selectedChain, setSelectedChain, paying, setPaying, toast,
+  invoice, merchantName, selectedChain, setSelectedChain, paying, setPaying, brand,
 }: {
   invoice: Invoice;
   /** Null for sample invoices, which have no account behind them. */
@@ -67,16 +67,17 @@ function InvoiceView({
   setSelectedChain: (c: Chain) => void;
   paying: boolean;
   setPaying: (p: boolean) => void;
-  toast: (message: string) => void;
+  brand: PublicBrand | null;
 }) {
-  const customer = mockCustomers.find(c => c.id === invoice.customer_id);
+  // Only sample invoices name a sample customer.
+  const customer = merchantName ? null : mockCustomers.find(c => c.id === invoice.customer_id);
   const coin = getCoin(invoice.currency);
 
   const isPaid = invoice.status === 'paid';
   const isVoid = invoice.status === 'void';
   // Paid invoices link through to the receipt for the payment that settled them.
   const receiptHref = invoice.payment_intent_id
-    ? mockReceipts.find(r => r.payment_intent_id === invoice.payment_intent_id)?.receipt_url ?? null
+    ? merchantName ? `/r/${invoice.payment_intent_id}` : mockReceipts.find(r => r.payment_intent_id === invoice.payment_intent_id)?.receipt_url ?? null
     : null;
   const isOverdue = new Date(invoice.due_date) < new Date() && !isPaid && !isVoid;
   // Only the networks this invoice's coin settles on.
@@ -93,7 +94,7 @@ function InvoiceView({
   return (
     <div className="min-h-screen bg-gray-50">
       {/* Top bar */}
-      <div className="bg-white border-b border-gray-200">
+      <div className="bg-white border-b border-gray-200 print:hidden">
         <div className="max-w-3xl mx-auto px-6 h-14 flex items-center justify-between">
           <div className="flex items-center gap-2.5">
             <div className="w-7 h-7 rounded-lg bg-blue-600 flex items-center justify-center">
@@ -101,8 +102,8 @@ function InvoiceView({
             </div>
             <span className="text-sm font-semibold text-gray-900">Chain Payments</span>
           </div>
-          <button onClick={() => toast('PDF downloaded')} className="flex items-center gap-1.5 text-sm text-gray-600 hover:text-gray-900">
-            <Download size={14} /> Download PDF
+          <button onClick={() => window.print()} className="flex items-center gap-1.5 text-sm text-gray-600 hover:text-gray-900">
+            <Printer size={14} /> Print or save as PDF
           </button>
         </div>
       </div>
@@ -148,17 +149,20 @@ function InvoiceView({
                     subject, and the only landmark a screen reader has here. */}
                 <h1 className="text-lg font-bold text-gray-900 font-mono mt-1">{invoice.id}</h1>
               </div>
-              <StatusPill status={invoice.status} />
+              <div className="flex items-center gap-3">
+                <StatusPill status={invoice.status} />
+                {merchantName && <MerchantMark name={merchantName} brand={brand} />}
+              </div>
             </div>
             <div className="grid grid-cols-2 gap-8 mt-8">
               <div>
                 <p className="text-xs font-medium text-gray-500 mb-1">From</p>
                 <p className="text-sm font-semibold text-gray-900">{merchantName ?? 'Acme Corp'}</p>
-                {!merchantName && <p className="text-xs text-gray-500">billing@acme.com</p>}
+                {(brand?.supportEmail || !merchantName) && <p className="text-xs text-gray-500">{brand?.supportEmail ?? 'billing@acme.com'}</p>}
               </div>
               <div>
                 <p className="text-xs font-medium text-gray-500 mb-1">Billed to</p>
-                <p className="text-sm font-semibold text-gray-900">{customer?.label || 'Customer'}</p>
+                {customer && <p className="text-sm font-semibold text-gray-900">{customer.label}</p>}
                 <p className="text-xs text-gray-500">{invoice.customer_email}</p>
               </div>
               <div>
@@ -220,7 +224,7 @@ function InvoiceView({
 
         {/* Pay section */}
         {!isPaid && !isVoid && (
-          <div className="mt-6 bg-white rounded-xl border border-gray-200 p-6">
+          <div className="mt-6 bg-white rounded-xl border border-gray-200 p-6 print:hidden">
             <h2 className="text-base font-semibold text-gray-900 mb-4">Pay with {coin.symbol}</h2>
             <div>
               <p className="text-xs font-medium text-gray-500 mb-2">Choose network</p>
@@ -242,7 +246,8 @@ function InvoiceView({
             <button
               onClick={handlePay}
               disabled={paying}
-              className="w-full mt-5 h-12 bg-blue-600 text-white text-sm font-semibold rounded-lg hover:bg-blue-700 disabled:opacity-50 flex items-center justify-center gap-2"
+              style={{ backgroundColor: brand?.color ?? '#2563eb' }}
+              className="w-full mt-5 h-12 text-white text-sm font-semibold rounded-lg hover:opacity-90 disabled:opacity-50 flex items-center justify-center gap-2"
             >
               {paying ? (
                 <>
