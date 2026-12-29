@@ -114,7 +114,7 @@ export default function HowItWorksPage() {
               <div className="mt-3 space-y-3">
                 {[
                   { label: 'Settlement', value: 'Seconds (instant)' },
-                  { label: 'Processing fee', value: '1.0% flat' },
+                  { label: 'Platform fee', value: 'None today' },
                   { label: 'International fee', value: 'None — borderless' },
                   { label: 'Chargebacks', value: 'None — irreversible' },
                   { label: 'Intermediaries', value: '0 — peer to peer' },
@@ -159,15 +159,15 @@ export default function HowItWorksPage() {
             <FlowStep
               step={3}
               icon={CheckCircle2}
-              title="Customer approves USDC"
-              description="The customer signs an ERC-20 approval transaction allowing the smart contract to transfer the exact payment amount — nothing more."
+              title="Customer signs the payment"
+              description="Their wallet shows the exact amount and recipient. Nothing moves until they sign, and they pay the network's fee."
               color="bg-orange-50 text-orange-600"
             />
             <FlowStep
               step={4}
               icon={Send}
               title="Payment executes on-chain"
-              description="The smart contract transfers USDC from the customer's wallet directly to the merchant's settlement wallet in a single atomic transaction."
+              description="The stablecoin moves from the customer's wallet directly to the merchant's wallet in a single transaction."
               color="bg-green-50 text-green-600"
             />
             <FlowStep
@@ -211,16 +211,15 @@ export default function HowItWorksPage() {
                   <Code2 size={18} className="text-blue-400" />
                 </div>
                 <div>
-                  <div className="text-sm font-semibold">ChainPayments Contract</div>
-                  <div className="text-xs text-gray-400 font-mono">Verifies amount, routes funds, records event</div>
+                  <div className="text-sm font-semibold">Chain Payments</div>
+                  <div className="text-xs text-gray-400 font-mono">Checks the transfer and records it</div>
                 </div>
               </div>
 
               <div className="flex flex-col items-center py-3">
                 <ArrowDown size={18} className="text-gray-300" />
                 <div className="flex items-center gap-2 mt-1">
-                  <span className="text-[10px] font-semibold text-green-600 bg-green-50 px-2 py-0.5 rounded-full">-1% fee</span>
-                  <span className="text-[10px] font-semibold text-gray-500 bg-gray-100 px-2 py-0.5 rounded-full">$1.00 → Platform</span>
+                  <span className="text-[10px] font-semibold text-green-600 bg-green-50 px-2 py-0.5 rounded-full">No platform fee</span>
                 </div>
               </div>
 
@@ -234,8 +233,8 @@ export default function HowItWorksPage() {
                   <div className="text-xs text-gray-400 font-mono">0x777...777</div>
                 </div>
                 <div className="ml-auto text-right">
-                  <div className="text-sm font-bold text-green-600">+$99.00</div>
-                  <div className="text-[10px] text-gray-400">Net received</div>
+                  <div className="text-sm font-bold text-green-600">+$100.00</div>
+                  <div className="text-[10px] text-gray-400">Received</div>
                 </div>
               </div>
 
@@ -277,7 +276,7 @@ export default function HowItWorksPage() {
                   </div>
                   <h3 className="text-base font-bold text-gray-900 mb-2">Fully backed by reserves</h3>
                   <p className="text-sm text-gray-500 leading-relaxed">
-                    Every USDC is backed by US Treasury securities and cash held at regulated financial institutions. Monthly audits by Grant Thornton.
+                    Every USDC is backed by US Treasury securities and cash held at regulated financial institutions. Circle publishes regular reports on its reserves.
                   </p>
                 </div>
                 <div className="p-8 text-center">
@@ -367,7 +366,7 @@ export default function HowItWorksPage() {
             </div>
             <div className="p-6 space-y-4">
               <p className="text-sm text-gray-600 leading-relaxed">
-                Pay any merchant that uses Chain Payments directly from your crypto wallet. No signup required — just connect, approve, and pay.
+                Pay any merchant that uses Chain Payments directly from your crypto wallet. No signup required — just connect and sign.
               </p>
               <div className="space-y-2.5">
                 {[
@@ -409,12 +408,12 @@ export default function HowItWorksPage() {
               </p>
               <div className="space-y-2.5">
                 {[
-                  '1% flat fee — no hidden charges or monthly minimums',
+                  'No platform fee today, and no monthly minimum',
                   'Instant settlement to your wallet (not T+2)',
                   'Zero chargebacks — blockchain payments are final',
                   'Accept payments from 190+ countries, no extra fees',
                   'Full dashboard: invoices, payment links, subscriptions',
-                  'Customer management with risk scoring',
+                  'Customer records, with wallet blocking',
                 ].map(item => (
                   <div key={item} className="flex items-start gap-2.5">
                     <CheckCircle2 size={15} className="text-blue-500 mt-0.5 shrink-0" />
@@ -424,7 +423,7 @@ export default function HowItWorksPage() {
               </div>
               <div className="bg-blue-50 rounded-lg p-3 mt-4">
                 <p className="text-xs text-blue-800">
-                  <strong>The problem we solve:</strong> Payment processors charge 2.9%+ fees, hold funds for days, and expose merchants to chargebacks. Chain Payments gives you instant settlement at 1% with no chargeback risk.
+                  <strong>The problem we solve:</strong> Payment processors charge 2.9%+ fees, hold funds for days, and expose merchants to chargebacks. Chain Payments gives you settlement in seconds, no platform fee today, and no chargebacks.
                 </p>
               </div>
             </div>
@@ -438,21 +437,21 @@ export default function HowItWorksPage() {
               </div>
               <div>
                 <h3 className="text-sm font-bold text-gray-900">For Platforms & Marketplaces</h3>
-                <p className="text-xs text-gray-500">Split payments, manage sellers, automate payouts</p>
+                <p className="text-xs text-gray-500">Split payments, manage sellers, prepare payouts</p>
               </div>
             </div>
             <div className="p-6 space-y-4">
               <p className="text-sm text-gray-600 leading-relaxed">
-                Build a marketplace with built-in payment splits. Automatically distribute funds between sellers, your platform, and service providers in a single transaction.
+                Build a marketplace with built-in payment splits. Payments arrive in your wallet, and we prepare each seller’s share for you to sign.
               </p>
               <div className="space-y-2.5">
                 {[
-                  'ConnectSplits: atomic payment distribution via smart contract',
-                  'Set split rules in basis points (e.g., 85% seller, 15% platform)',
+                  'Split any payment between connected accounts',
+                  'Set each seller’s share (e.g., 85% seller, 15% you)',
                   'Onboard connected accounts with settlement wallets',
-                  'Batch payouts to multiple recipients in one transaction',
-                  'Platform fee collection happens automatically',
-                  'Full audit trail — every split is on-chain',
+                  'You sign each payout from your own wallet',
+                  'Your share stays in your wallet',
+                  'Every payout has a transaction you can look up',
                 ].map(item => (
                   <div key={item} className="flex items-start gap-2.5">
                     <CheckCircle2 size={15} className="text-green-500 mt-0.5 shrink-0" />
@@ -462,7 +461,7 @@ export default function HowItWorksPage() {
               </div>
               <div className="bg-green-50 rounded-lg p-3 mt-4">
                 <p className="text-xs text-green-800">
-                  <strong>The problem we solve:</strong> Marketplace payment splits are complex — delayed settlements, reconciliation nightmares, and opaque fee structures. ConnectSplits distributes funds atomically in one transaction, with full transparency.
+                  <strong>The problem we solve:</strong> Marketplace payment splits are complex — delayed settlements, reconciliation nightmares, and opaque fee structures. Chain Payments works out each share and records every payout.
                 </p>
               </div>
             </div>
@@ -523,15 +522,15 @@ export default function HowItWorksPage() {
               { icon: CreditCard, title: 'Payments', desc: 'Accept one-time USDC payments via hosted checkout with multi-chain support.', href: '/dashboard/payments' },
               { icon: FileText, title: 'Invoices', desc: 'Create and send professional invoices with line items, due dates, and payment tracking.', href: '/dashboard/invoices' },
               { icon: LinkIcon, title: 'Payment Links', desc: 'Generate shareable payment links for products, services, or donations.', href: '/dashboard/payment-links' },
-              { icon: RefreshCw, title: 'Subscriptions', desc: 'Recurring billing with plans, trials, dunning, and automated retry logic.', href: '/dashboard/subscriptions' },
+              { icon: RefreshCw, title: 'Subscriptions', desc: 'Recurring invoices from your plans, with reminders by email.', href: '/dashboard/subscriptions' },
               { icon: Lock, title: 'Holds & Captures', desc: 'Authorize funds in escrow, then capture the exact amount or release.', href: '/dashboard/holds' },
               { icon: ArrowLeftRight, title: 'Refunds', desc: 'Direct refunds or claimable refunds that customers redeem to any wallet.', href: '/dashboard/refunds' },
-              { icon: Users, title: 'Connect & Splits', desc: 'Marketplace payment distribution with connected accounts and split rules.', href: '/dashboard/connect' },
-              { icon: Coins, title: 'Payouts', desc: 'Batch payouts from your platform to merchants or service providers.', href: '/dashboard' },
-              { icon: Globe, title: 'Multi-chain', desc: 'Accept payments on Base, Ethereum, Polygon, Arbitrum, and Optimism.', href: '/dashboard/settings' },
+              { icon: Users, title: 'Connect & Splits', desc: 'Share a payment between connected accounts.', href: '/dashboard/connect' },
+              { icon: Coins, title: 'Payouts', desc: 'Pay each connected account its share, signed from your wallet.', href: '/dashboard/connect' },
+              { icon: Globe, title: 'Multi-chain', desc: 'Accept payments on Base, Ethereum, Polygon, Arbitrum, Optimism, and Solana.', href: '/dashboard/settings' },
               { icon: ArrowLeftRight, title: 'Bridge', desc: 'Move USDC between chains using Circle CCTP native burn-and-mint.', href: '/dashboard/bridge' },
-              { icon: Code2, title: 'API & Webhooks', desc: '13 RESTful endpoints plus real-time webhook notifications.', href: '/dashboard/developer' },
-              { icon: ShieldCheck, title: 'Security', desc: 'Non-custodial, audited smart contracts, 2FA, and wallet-based auth.', href: '/security' },
+              { icon: Code2, title: 'API & Webhooks', desc: 'A REST API, plus signed webhooks when something happens.', href: '/dashboard/developer' },
+              { icon: ShieldCheck, title: 'Security', desc: 'How your money and account are protected, and what we don’t do.', href: '/security' },
             ].map(product => (
               <Link
                 key={product.title}
@@ -573,7 +572,7 @@ export default function HowItWorksPage() {
               </thead>
               <tbody>
                 {[
-                  { feature: 'Processing fee', chain: '1%', stripe: '2.9% + $0.30', paypal: '3.49% + $0.49', wire: '$25-50' },
+                  { feature: 'Processing fee', chain: 'None today', stripe: '2.9% + $0.30', paypal: '3.49% + $0.49', wire: '$25-50' },
                   { feature: 'Settlement time', chain: 'Seconds', stripe: '2 days', paypal: '1-3 days', wire: '1-5 days' },
                   { feature: 'Chargebacks', chain: 'None', stripe: 'Yes ($15 fee)', paypal: 'Yes ($20 fee)', wire: 'None' },
                   { feature: 'International', chain: 'Free', stripe: '+1.5%', paypal: '+1.5%', wire: '+$15-45' },
@@ -647,7 +646,7 @@ export default function HowItWorksPage() {
         <div className="max-w-2xl mx-auto">
           <h2 className="text-2xl font-bold text-gray-900 mb-3">Ready to get started?</h2>
           <p className="text-gray-500 mb-8">
-            Join the next generation of payment infrastructure. Accept USDC payments with instant settlement, 1% fees, and zero chargebacks.
+            Join the next generation of payment infrastructure. Accept USDC payments that settle in seconds, with no platform fee today and no chargebacks.
           </p>
           <div className="flex items-center justify-center gap-4">
             <Link href="/dashboard" className="inline-flex items-center gap-2 px-6 py-3 bg-blue-600 text-white text-sm font-semibold rounded-lg hover:bg-blue-700">
@@ -672,7 +671,6 @@ export default function HowItWorksPage() {
           <div className="flex items-center gap-6 text-xs text-gray-500">
             <Link href="/security" className="hover:text-gray-700">Trust & Security</Link>
             <Link href="/dashboard/developer" className="hover:text-gray-700">API Docs</Link>
-            <span>Status: <span className="text-green-600 font-medium">All systems operational</span></span>
           </div>
         </div>
       </footer>

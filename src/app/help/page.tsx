@@ -1,8 +1,8 @@
 import Link from 'next/link';
 import {
   Zap, Rocket, CreditCard, RotateCcw, Wallet, FileText, Coins, Code2,
-  ShieldCheck, ArrowRight, Mail, MessageSquare, BookOpen, Activity,
-  CheckCircle2, Clock, Download,
+  ShieldCheck, ArrowRight, Mail, MessageSquare, BookOpen,
+  Clock, Download,
 } from 'lucide-react';
 import { HELP_CATEGORIES, HELP_ARTICLES, HELP_FAQS, articlesInCategory } from '@/lib/help-content';
 import { HelpSearch } from './help-search';
@@ -250,24 +250,8 @@ export default function HelpPage() {
             ))}
           </div>
 
-          {/* Status + escalation */}
-          <div className="mt-6 grid gap-4 sm:grid-cols-2">
-            <div className="flex items-start gap-3 rounded-xl border border-green-200 bg-green-50/70 p-5">
-              <Activity size={17} className="mt-0.5 shrink-0 text-green-600" />
-              <div>
-                <div className="flex items-center gap-2">
-                  <h3 className="text-sm font-semibold text-green-900">All systems operational</h3>
-                  <CheckCircle2 size={14} className="text-green-600" />
-                </div>
-                <p className="mt-1 text-[13px] leading-relaxed text-green-800">
-                  Payments, settlement, and webhooks are running normally across all five networks.
-                </p>
-                <a href="#" className="mt-2 inline-flex items-center gap-1.5 text-[13px] font-medium text-green-700 hover:text-green-900">
-                  View status page <ArrowRight size={13} />
-                </a>
-              </div>
-            </div>
-
+          {/* Escalation */}
+          <div className="mt-6">
             <div className="flex items-start gap-3 rounded-xl border border-gray-200 bg-white p-5">
               <ShieldCheck size={17} className="mt-0.5 shrink-0 text-gray-400" />
               <div>

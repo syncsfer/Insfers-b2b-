@@ -55,7 +55,7 @@ export const HELP_CATEGORIES: HelpCategory[] = [
   { id: 'invoicing', name: 'Invoicing & catalog', description: 'Invoices, catalog items, and receipts', icon: 'FileText', accent: 'rose' },
   { id: 'currencies', name: 'Currencies', description: 'USDC, EURC, JPYC, HTGC and how they behave', icon: 'Coins', accent: 'blue' },
   { id: 'developers', name: 'Developers', description: 'API keys, webhooks, and integrating', icon: 'Code2', accent: 'slate' },
-  { id: 'security', name: 'Security & compliance', description: 'How funds are protected and who can access what', icon: 'ShieldCheck', accent: 'emerald' },
+  { id: 'security', name: 'Security', description: 'How funds are protected and who can access what', icon: 'ShieldCheck', accent: 'emerald' },
 ];
 
 export const HELP_ARTICLES: HelpArticle[] = [
@@ -84,7 +84,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       {
         heading: 'What your customer sees',
         body: [
-          'They open the link, connect a wallet, approve the stablecoin, and pay. On Base the whole thing usually finishes in a couple of seconds.',
+          'They open the link, connect a wallet, and sign the payment. On Base the whole thing usually finishes in a couple of seconds.',
           'After paying, they can enter an email address to get a receipt.',
         ],
       },
@@ -107,23 +107,23 @@ export const HELP_ARTICLES: HelpArticle[] = [
       {
         body: [
           'A direct refund pushes funds back to the address that paid. That works when the customer still controls that wallet — but often they do not, especially if they paid from an exchange.',
-          'A claim link solves this. Instead of pushing funds, you create a link that lets the customer pull the refund to any address they control.',
+          'A claim link solves this. You create a link where the customer tells you which address to send the refund to.',
         ],
       },
       {
         heading: 'The lifecycle',
         steps: [
-          'You issue a claimable refund. The funds are set aside and a link is generated.',
+          'You issue a claimable refund and get a link. The money stays in your wallet.',
           'We email the link to the customer if we have their address on file. You can also copy it and send it yourself.',
-          'The customer opens the link, connects a wallet, and chooses where to receive the money.',
-          'They claim. The transfer settles on-chain and the refund is marked completed.',
+          'The customer opens the link and enters the address where they want the money. It can be set only once.',
+          'You sign the refund under Refunds. Once the network confirms it, the refund is marked completed.',
         ],
       },
       {
         heading: 'If nobody claims',
         body: [
-          'Claim links expire after 24 hours by default. When a link expires unclaimed, the funds return to your treasury automatically — nothing is stranded.',
-          'You can also revoke a link before it expires from the Manage panel on the refund, which returns the funds immediately and disables the link.',
+          'Claim links expire after 7 days. The money never left your wallet, so there is nothing to get back.',
+          'You can also cancel an unsigned refund before then, which disables the link.',
         ],
       },
       {
@@ -135,7 +135,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
       {
         heading: 'Tracking a claim',
         body: [
-          'Open Refunds and choose Manage on any claimable refund. You will see the time remaining, whether the link was delivered, how many reminders went out, and a full timeline of every step.',
+          'Refunds shows each claim link, whether the customer has entered an address, and which refunds are waiting for your signature.',
         ],
       },
     ],
@@ -156,16 +156,16 @@ export const HELP_ARTICLES: HelpArticle[] = [
       {
         heading: 'What each one is',
         bullets: [
-          'USDC — digital dollar, settles on all five networks.',
-          'EURC — digital euro, settles on Base and Ethereum.',
-          'JPYC — digital yen, settles on Ethereum and Polygon. Written without decimals, as yen normally is.',
-          'HTGC — digital gourde, settles on Base and Polygon.',
+          'USDC — digital dollar, works on all six networks.',
+          'EURC — digital euro, works on Base, Ethereum, and Solana.',
+          'JPYC — digital yen. You can price in it, but payments in it are not available yet.',
+          'HTGC — digital gourde. You can price in it, but payments in it are not available yet.',
         ],
       },
       {
         heading: 'Networks are per-currency',
         body: [
-          'Not every coin exists on every chain. When you pick a currency in Send Money, the network list narrows to the ones that coin actually settles on — so you cannot accidentally send JPYC to a chain that has none.',
+          'Not every coin exists on every chain. When you pick a currency in Send Money, the network list narrows to the ones it works on.',
         ],
       },
       {
@@ -180,7 +180,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
   {
     slug: 'settlement-wallets',
     title: 'Setting up settlement wallets',
-    summary: 'Where your money lands, how to add wallets per network, and what auto-settle does.',
+    summary: 'Where your money lands, and how to add wallets.',
     category: 'wallets',
     readMinutes: 3,
     popular: true,
@@ -203,13 +203,6 @@ export const HELP_ARTICLES: HelpArticle[] = [
           tone: 'warn',
           text: 'Use a wallet you control, not an exchange deposit address. Exchange addresses often reject unexpected transfers, and funds sent there can be difficult or impossible to recover.',
         },
-      },
-      {
-        heading: 'Auto-settle',
-        body: [
-          'With auto-settle on, funds move to your primary settlement wallet as they arrive. With it off, they accumulate on the receiving network until you withdraw manually.',
-          'Auto-settle is per-network, so you can leave it on for cheap chains and off for Ethereum where gas makes frequent sweeps expensive.',
-        ],
       },
     ],
   },
@@ -293,28 +286,28 @@ export const HELP_ARTICLES: HelpArticle[] = [
     sections: [
       {
         body: [
-          'Agents act on your behalf — creating invoices, sending scheduled payments, generating reports. Each one has its own wallet, so its spending is ring-fenced from your treasury.',
+          'Agents act on your behalf through the API, such as creating invoices or preparing transfers. They have no wallet and cannot sign, so any transfer waits for your signature.',
         ],
       },
       {
         heading: 'Limiting what an agent can do',
         bullets: [
-          'Capabilities decide which actions are available at all — an agent without send_payment simply cannot move money.',
+          'Capabilities decide which actions are available at all — an agent without send_payment cannot even prepare a transfer.',
           'A per-transaction limit caps any single action.',
           'A daily limit caps the total across a day.',
-          'The agent wallet balance is a hard ceiling regardless of limits.',
+          'Every transfer needs your signature, whatever the limits.',
         ],
       },
       {
         heading: 'Seeing what an agent did',
         body: [
-          'Every action is logged in the agent activity feed with its type, amount, and transaction hash. Payments and invoices also record whether they came from an agent or a human wallet, visible as a badge in the payments and invoices lists.',
+          'Every action is logged in the agent activity feed with its type and amount.',
         ],
       },
       {
         note: {
           tone: 'info',
-          text: 'Pausing an agent stops it acting immediately without deleting its history or emptying its wallet.',
+          text: 'Pausing an agent stops it acting immediately without deleting its history.',
         },
       },
     ],
@@ -339,7 +332,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
           'Not enough native token (ETH, MATIC) to pay gas.',
           'The customer rejected the transaction in their wallet.',
           'Wrong network selected — the coin does not exist on that chain.',
-          'The approval expired before the payment was submitted.',
+          'The customer took too long to sign, and the request expired.',
         ],
       },
       {
@@ -386,13 +379,13 @@ export const HELP_ARTICLES: HelpArticle[] = [
   {
     slug: 'holds-and-captures',
     title: 'Placing holds and capturing later',
-    summary: 'Reserve funds now, take them when you ship.',
+    summary: 'Set funds aside now, take them when you ship.',
     category: 'payments',
     readMinutes: 3,
     sections: [
       {
         body: [
-          'A hold reserves a customer’s funds without moving them. Use it when the final amount is not known yet, or when you only want to charge once you have delivered.',
+          'A hold moves a customer’s deposit into an escrow contract, not to you. Use it when the final amount is not known yet, or when you only want to charge once you have delivered.',
         ],
       },
       {
@@ -400,13 +393,13 @@ export const HELP_ARTICLES: HelpArticle[] = [
         steps: [
           'Create a hold for the maximum you might charge.',
           'When you are ready, capture the full amount or any part of it.',
-          'Release anything you do not capture, or let the hold expire.',
+          'Release anything you do not capture. This sends it back to the customer.',
         ],
       },
       {
         heading: 'Expiry',
         body: [
-          'Holds expire automatically. An expiring hold appears in your Action Center a day out, so you can capture or release before it lapses. Once expired, the reservation is gone and you would need a new payment.',
+          'An expiring hold appears in your Action Center a day out, so you can capture or release before it lapses. Once expired, you can no longer capture it, and the customer can take the money back from the hold page. The escrow contract has not been audited, so holds work with test money only.',
         ],
       },
     ],
@@ -485,17 +478,17 @@ export const HELP_FAQS: FaqItem[] = [
   {
     question: 'What happens if a customer sends the wrong amount?',
     answer:
-      'Underpayments stay pending and are visible on the payment, so you can ask the customer to top up or refund what arrived. Overpayments confirm at the amount sent — issue a refund for the difference.',
+      'Our checkout fills in the exact amount, so this happens only if they send money to your wallet by hand. We do not match those transfers to an invoice or link.',
   },
   {
     question: 'Can I accept payments in one currency and pay out in another?',
     answer:
-      'Not automatically. Each currency settles as itself, and we never convert without you asking. If you need to move between currencies, use the Bridge, which makes the conversion explicit.',
+      'Not automatically. Each currency settles as itself, and we never convert without you asking. The Bridge moves USDC between networks, but does not exchange currencies.',
   },
   {
     question: 'What are the fees?',
     answer:
-      'We charge a flat 0.1% platform fee on payments. The rest is network gas, which varies by chain — cents on Base and Polygon, more on Ethereum. There are no monthly minimums or setup fees.',
+      'We charge nothing today. The only cost is the network fee, which goes to the blockchain and is paid by whoever signs the transaction. It is usually lowest on Base, Polygon, Arbitrum, Optimism, and Solana, and highest on Ethereum.',
   },
   {
     question: 'Is there a test mode?',
@@ -505,12 +498,12 @@ export const HELP_FAQS: FaqItem[] = [
   {
     question: 'A refund claim link expired. What now?',
     answer:
-      'The funds returned to your treasury automatically when the link expired — nothing is lost. Issue a new refund to generate a fresh link.',
+      'Nothing is lost: the money stays in your wallet until you sign a refund. Issue a new refund to generate a fresh link.',
   },
   {
     question: 'How do I export my data?',
     answer:
-      'Every list view exports to CSV from the row menu or the Reporting page. For programmatic access, the API returns the same records with pagination.',
+      'The Reporting page exports your payments and refunds to CSV. For programmatic access, the API returns the same records with pagination.',
   },
 ];
 
