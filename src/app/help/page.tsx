@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import {
   Zap, Rocket, CreditCard, RotateCcw, Wallet, FileText, Coins, Code2,
-  ShieldCheck, ArrowRight, Mail, MessageSquare, BookOpen,
+  ShieldCheck, ArrowRight, Mail, BookOpen,
   Clock, Download,
 } from 'lucide-react';
 import { HELP_CATEGORIES, HELP_ARTICLES, HELP_FAQS, articlesInCategory } from '@/lib/help-content';
@@ -29,28 +29,18 @@ const ACCENTS: Record<string, string> = {
 
 const CHANNELS = [
   {
-    icon: MessageSquare,
-    title: 'Live chat',
-    body: 'Fastest for anything urgent. Available Monday to Friday, 9am–7pm UTC.',
-    action: 'Start a chat',
-    href: '#contact',
-    meta: 'Typically replies in minutes',
-  },
-  {
     icon: Mail,
     title: 'Email support',
     body: 'Best for account questions or anything needing a paper trail.',
     action: 'support@chainpayments.com',
     href: 'mailto:support@chainpayments.com',
-    meta: 'Replies within one business day',
   },
   {
     icon: Code2,
     title: 'Developer support',
     body: 'Integration problems, webhook debugging, and API behaviour.',
     action: 'Open developer docs',
-    href: '/dashboard/developer',
-    meta: 'For technical issues',
+    href: '/developers',
   },
 ];
 
@@ -228,10 +218,10 @@ export default function HelpPage() {
         <div className="mx-auto max-w-5xl px-6 py-16">
           <h2 className="text-2xl font-bold tracking-tight text-gray-900">Still need help?</h2>
           <p className="mt-1.5 text-[15px] text-gray-600">
-            Reach us however suits you. We do not use bots for first-line support.
+            Email us, or look in the developer docs.
           </p>
 
-          <div className="mt-8 grid gap-4 sm:grid-cols-3">
+          <div className="mt-8 grid gap-4 sm:grid-cols-2">
             {CHANNELS.map(ch => (
               <div key={ch.title} className="flex flex-col rounded-xl border border-gray-200 bg-white p-5">
                 <div className="mb-3 flex h-9 w-9 items-center justify-center rounded-lg bg-blue-50">
@@ -245,7 +235,6 @@ export default function HelpPage() {
                 >
                   {ch.action} <ArrowRight size={13} className="shrink-0" />
                 </a>
-                <p className="mt-2 text-[11px] text-gray-400">{ch.meta}</p>
               </div>
             ))}
           </div>
@@ -260,8 +249,7 @@ export default function HelpPage() {
                   For suspected fraud, a compromised key, or a security vulnerability, email{' '}
                   <a href="mailto:security@chainpayments.com" className="font-medium text-blue-600 hover:text-blue-700">
                     security@chainpayments.com
-                  </a>{' '}
-                  — monitored around the clock.
+                  </a>.
                 </p>
               </div>
             </div>

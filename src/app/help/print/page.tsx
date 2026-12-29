@@ -222,31 +222,21 @@ export default function HelpPrintPage() {
 
           <dl className="mt-6 space-y-4 text-[14px]">
             <div className="print:break-inside-avoid">
-              <dt className="font-semibold text-gray-900">Live chat</dt>
-              <dd className="mt-0.5 leading-relaxed text-gray-700">
-                Fastest for anything urgent. Monday to Friday, 9am–7pm UTC. Typically replies in
-                minutes.
-              </dd>
-            </div>
-            <div className="print:break-inside-avoid">
               <dt className="font-semibold text-gray-900">Email — support@chainpayments.com</dt>
               <dd className="mt-0.5 leading-relaxed text-gray-700">
-                Best for account questions or anything needing a paper trail. Replies within one
-                business day.
+                Best for account questions or anything needing a paper trail.
               </dd>
             </div>
             <div className="print:break-inside-avoid">
               <dt className="font-semibold text-gray-900">Security — security@chainpayments.com</dt>
               <dd className="mt-0.5 leading-relaxed text-gray-700">
-                Suspected fraud, a compromised key, or a security vulnerability. Monitored around
-                the clock.
+                Suspected fraud, a compromised key, or a security vulnerability.
               </dd>
             </div>
           </dl>
 
           <p className="mt-10 border-t border-gray-200 pt-6 text-[12px] text-gray-400">
-            Chain Payments — Help &amp; Support Handbook. Generated {generated}. The most current
-            version is always at chainpayments.com/help.
+            Chain Payments — Help &amp; Support Handbook. Generated {generated}. The most current version is always on the site’s Help page.
           </p>
         </section>
       </div>
