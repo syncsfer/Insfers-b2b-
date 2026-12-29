@@ -5,6 +5,7 @@ import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import { Zap, Clock, ShieldCheck, AlertCircle, ExternalLink, Loader2 } from 'lucide-react';
 import { MerchantMark } from '@/components/ui/merchant-mark';
+import { PhoneQr } from '@/components/pay-by-phone';
 import { ChainBadge } from '@/components/ui/chain-badge';
 import { useToast } from '@/components/ui/toast';
 import { getCoin, formatAmount } from '@/lib/currencies';
@@ -191,6 +192,8 @@ export default function PublicPaymentLinkPage({ params }: { params: Promise<{ li
                     </>
                   )}
                 </button>
+
+                <PhoneQr className="mt-5" />
 
                 <div className="mt-4 flex items-center justify-center gap-1.5 text-[11px] text-gray-400">
                   <ShieldCheck size={11} />

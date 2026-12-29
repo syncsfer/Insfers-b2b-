@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import Link from 'next/link';
-import { Plus, Copy, ExternalLink, Eye, CheckCircle2, Mail, Power } from 'lucide-react';
+import { Plus, Copy, ExternalLink, Eye, CheckCircle2, Mail, Power, QrCode } from 'lucide-react';
 import { StatusPill } from '@/components/ui/status-pill';
 import { ChainBadge } from '@/components/ui/chain-badge';
 import { CoinBadge, Money } from '@/components/ui/coin-badge';
@@ -11,6 +11,7 @@ import { DataTable, type Column } from '@/components/ui/data-table';
 import { Modal } from '@/components/ui/modal';
 import { useToast } from '@/components/ui/toast';
 import { EmailPreviewModal } from '@/components/ui/email-preview-modal';
+import { Qr, QrModal } from '@/components/pay-by-phone';
 import { renderPaymentLinkEmail } from '@/lib/email';
 import { PayoutFields, payoutNeeds } from '@/components/payout-fields';
 import { useAction } from '@/components/ui/form';
@@ -30,6 +31,7 @@ export default function PaymentLinksPage() {
   const [amount, setAmount] = useState('');
   const [createdLink, setCreatedLink] = useState<{ id: string; url: string } | null>(null);
   const [emailLink, setEmailLink] = useState<PaymentLink | null>(null);
+  const [qrLink, setQrLink] = useState<PaymentLink | null>(null);
 
   const { items: links, real, loading, error, addLocal, create } = usePaymentLinks();
   const [saving, setSaving] = useState(false);
@@ -175,7 +177,7 @@ export default function PaymentLinksPage() {
       ),
     },
     {
-      key: 'actions', header: '', width: '140px', align: 'right',
+      key: 'actions', header: '', width: '170px', align: 'right',
       render: (l) => (
         <div className="flex items-center gap-1 justify-end">
           <Link href={l.url} target="_blank" onClick={e => e.stopPropagation()} className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400" title="Open link">
@@ -188,6 +190,13 @@ export default function PaymentLinksPage() {
           >
             <Mail size={14} />
           </button>
+          {l.active && <button
+            onClick={(e) => { e.stopPropagation(); setQrLink(l); }}
+            className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400"
+            title="Show QR code"
+          >
+            <QrCode size={14} />
+          </button>}
           <button
             onClick={(e) => { e.stopPropagation(); navigator.clipboard.writeText(getPublicUrl(l)); toast('Link copied'); }}
             className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400"
@@ -270,9 +279,10 @@ export default function PaymentLinksPage() {
                   <CheckCircle2 size={22} className="text-green-600" />
                 </div>
                 <p className="text-sm font-semibold text-gray-900">Link {createdLink.id} created</p>
-                <p className="text-xs text-gray-500 mt-1">Share this URL with your customers:</p>
+                <p className="text-xs text-gray-500 mt-1">Customers scan the code, or open the link:</p>
               </div>
             </div>
+            <div className="flex justify-center"><Qr url={createdLink.url} size={180} /></div>
             <div className="bg-gray-50 border border-gray-200 rounded-lg p-3 flex items-center gap-2">
               <span className="text-xs font-mono text-gray-700 flex-1 truncate">{createdLink.url}</span>
               <button onClick={() => { navigator.clipboard.writeText(createdLink.url); toast('Link copied'); }} className="p-1.5 rounded-md hover:bg-gray-200 text-gray-500" title="Copy link">
@@ -351,6 +361,7 @@ export default function PaymentLinksPage() {
           </div>
         )}
       </Modal>
+      {qrLink && <QrModal url={getPublicUrl(qrLink)} title={`QR code for ${qrLink.name}`} onClose={() => setQrLink(null)} />}
     <EmailPreviewModal
         open={!!emailLink}
         onClose={() => setEmailLink(null)}

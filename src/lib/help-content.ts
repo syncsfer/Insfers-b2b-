@@ -85,6 +85,7 @@ export const HELP_ARTICLES: HelpArticle[] = [
         heading: 'What your customer sees',
         body: [
           'They open the link, connect a wallet, and sign the payment. On Base the whole thing usually finishes in a couple of seconds.',
+          'On a computer, they can scan the QR code to carry on with their phone. You can also show or download a code for any link from Payment Links, to use at a till or in print.',
           'After paying, they can enter an email address to get a receipt.',
         ],
       },

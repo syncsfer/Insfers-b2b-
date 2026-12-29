@@ -4,6 +4,7 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { api, ApiError } from '@/lib/api';
 import { AlertTriangle, Check, Copy, ExternalLink, Loader2, X, Wallet } from 'lucide-react';
+import { OpenInWallet, PhoneQr } from '@/components/pay-by-phone';
 import { ChainBadge } from '@/components/ui/chain-badge';
 import { formatAmount, getCoin } from '@/lib/currencies';
 import { gasAsset } from '@/lib/network-fees';
@@ -18,6 +19,9 @@ import type { CheckoutSession } from '@/lib/checkout-session';
 import type { PaymentAttempt } from '@/lib/payment-attempt';
 import type { Settlement } from '@/lib/settlement-types';
 import type { Chain, Currency } from '@/types';
+
+/** Offered by the Solana library on every Android phone, whether or not a wallet is installed. */
+const ANDROID_ADAPTER = 'Mobile Wallet Adapter';
 
 interface LivePaymentProps {
   session: CheckoutSession;
@@ -79,6 +83,7 @@ function LiveFlow({ session, chain, onLockChange, onPayAgain, settlement }: Live
         currency={session.currency}
         chain={chain}
         merchantName={session.merchantName}
+        phone={<PhoneQr chain={chain} invoiceId={session.stored && session.entityId.startsWith('inv_') ? session.entityId : null} className="mt-6" />}
       />
       {phase === 'settled' && session.emailsReceipts && settlement.txHash && (
         <EmailReceipt session={session} chain={chain} hash={settlement.txHash} />
@@ -175,8 +180,10 @@ export function Faucets({ chain }: { chain: Chain }) {
  * the hash is the real one, and failures say what is known about the funds.
  */
 export function LiveSettlement({
-  settlement, amountMinor, currency, chain, merchantName, sending = false,
+  settlement, amountMinor, currency, chain, merchantName, sending = false, phone,
 }: {
+  /** Offered beside the wallet buttons, to someone who would rather pay from their phone. */
+  phone?: React.ReactNode;
   /** The merchant sending money out, rather than a customer paying. */
   sending?: boolean;
   settlement: Settlement;
@@ -204,12 +211,12 @@ export function LiveSettlement({
           {sending ? 'Send' : 'Pay'} {money(amountMinor)} on {chainLabel}
         </p>
         {settlement.connectors.length === 0 ? (
-          <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-left">
+          <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-left pointer-coarse:hidden">
             <p className="text-sm font-medium text-amber-900">No wallet detected</p>
             <p className="text-xs text-amber-800 mt-1">
               {chain === 'solana'
-                ? 'Install a Solana wallet such as Phantom or Solflare, then reload. On a phone, open this page inside the wallet’s own browser.'
-                : 'Install a wallet such as MetaMask or Coinbase Wallet, then reload. On a phone, open this page inside the wallet’s own browser.'}
+                ? 'Install a Solana wallet such as Phantom or Solflare, then reload.'
+                : 'Install a wallet such as MetaMask or Coinbase Wallet, then reload.'}
             </p>
           </div>
         ) : (
@@ -229,13 +236,15 @@ export function LiveSettlement({
                     <Wallet size={15} className="text-white" />
                   </span>
                 )}
-                <span className="text-sm font-medium text-gray-900">{c.name}</span>
+                <span className="text-sm font-medium text-gray-900">{c.name === ANDROID_ADAPTER ? 'Wallet app on this phone' : c.name}</span>
                 {phase === 'connecting' && <Loader2 size={14} className="ml-auto animate-spin text-gray-400" />}
               </button>
             ))}
           </div>
         )}
+        {settlement.connectors.every(c => c.name === ANDROID_ADAPTER) && <div className="mt-4"><OpenInWallet chain={chain} /></div>}
         {settlement.error && <p className="mt-4 text-[12px] text-red-600">{settlement.error}</p>}
+        {phase === 'disconnected' && phone}
         {testnetNote}
       </div>
     );

@@ -4,6 +4,7 @@ import { useState, use } from 'react';
 import Link from 'next/link';
 import { FileText, Printer, CheckCircle2, Clock, AlertCircle, Zap, ExternalLink, ShieldCheck, Loader2 } from 'lucide-react';
 import { StatusPill } from '@/components/ui/status-pill';
+import { PhoneQr } from '@/components/pay-by-phone';
 import { ChainBadge } from '@/components/ui/chain-badge';
 import { MerchantMark } from '@/components/ui/merchant-mark';
 import { formatDate, formatDay } from '@/lib/utils';
@@ -222,6 +223,8 @@ function InvoiceView({
           )}
         </div>
 
+        {!isPaid && !isVoid && <PhoneQr print className="mt-6" />}
+
         {/* Pay section */}
         {!isPaid && !isVoid && (
           <div className="mt-6 bg-white rounded-xl border border-gray-200 p-6 print:hidden">
@@ -265,6 +268,7 @@ function InvoiceView({
             <p className="text-[11px] text-gray-400 text-center mt-3">
               You&rsquo;ll be redirected to a secure checkout to complete payment with your wallet.
             </p>
+            <PhoneQr invoiceId={merchantName ? invoice.id : null} className="mt-5" />
           </div>
         )}
 

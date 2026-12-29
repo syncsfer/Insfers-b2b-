@@ -3,7 +3,7 @@
 import { Suspense, useState, useMemo } from 'react';
 import Link from 'next/link';
 import { useSearchParams } from 'next/navigation';
-import { Plus, Send, Eye, Copy, ExternalLink, CheckCircle2, Bot, Wallet, Package, Search, X, Mail, Ban } from 'lucide-react';
+import { Plus, Send, Eye, Copy, ExternalLink, CheckCircle2, Bot, Wallet, Package, Search, X, Mail, Ban, QrCode } from 'lucide-react';
 import { StatusPill } from '@/components/ui/status-pill';
 import { CoinBadge, Money } from '@/components/ui/coin-badge';
 import { getStatusSummary } from '@/components/ui/status-explainer';
@@ -11,6 +11,7 @@ import { DataTable, type Column } from '@/components/ui/data-table';
 import { Modal } from '@/components/ui/modal';
 import { useToast } from '@/components/ui/toast';
 import { EmailPreviewModal } from '@/components/ui/email-preview-modal';
+import { QrModal } from '@/components/pay-by-phone';
 import { renderInvoiceEmail } from '@/lib/email';
 import { formatRelativeTime, formatDate } from '@/lib/utils';
 import { PayoutFields, payoutNeeds } from '@/components/payout-fields';
@@ -51,6 +52,7 @@ function Invoices() {
   const [pickedCurrency, setPickedCurrency] = useState<Currency | null>(null);
   const [createdInvoice, setCreatedInvoice] = useState<{ id: string; url: string } | null>(null);
   const [previewInvoice, setPreviewInvoice] = useState<Invoice | null>(null);
+  const [qrInvoice, setQrInvoice] = useState<Invoice | null>(null);
 
   const { items: invoices, real, loading, error, addLocal, create } = useInvoices();
   const { items: agents } = useRecords<AIAgent>('agents', mockAgents);
@@ -276,7 +278,7 @@ function Invoices() {
       render: (inv) => inv.paid_at ? <span className="text-sm text-gray-500">{formatRelativeTime(inv.paid_at)}</span> : <span className="text-gray-300">-</span>,
     },
     {
-      key: 'actions', header: '', width: '150px', align: 'right',
+      key: 'actions', header: '', width: '180px', align: 'right',
       render: (inv) => (
         <div className="flex gap-1 justify-end">
           <Link href={`/i/${inv.id}`} target="_blank" onClick={(e) => e.stopPropagation()} className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400" title="View invoice">
@@ -289,6 +291,13 @@ function Invoices() {
           >
             <Mail size={14} />
           </button>
+          {(inv.status === 'sent' || inv.status === 'overdue') && <button
+            onClick={(e) => { e.stopPropagation(); setQrInvoice(inv); }}
+            className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400"
+            title="Show QR code"
+          >
+            <QrCode size={14} />
+          </button>}
           {inv.status === 'draft' && (
             <button disabled={busy} onClick={(e) => { e.stopPropagation(); void issue(inv.id); }} className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400" title="Issue this draft">
               <Send size={14} />
@@ -518,6 +527,7 @@ function Invoices() {
           </div>
         )}
       </Modal>
+      {qrInvoice && <QrModal url={`${window.location.origin}/i/${qrInvoice.id}`} title={`QR code for ${qrInvoice.id}`} onClose={() => setQrInvoice(null)} />}
     <EmailPreviewModal
         open={!!previewInvoice}
         onClose={() => setPreviewInvoice(null)}

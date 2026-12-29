@@ -119,8 +119,9 @@ export function useRefresh() {
 }
 
 /** A link or invoice as its payer sees it. `item` is null when it is not stored. */
-export function usePublicItem(id: string | null) {
+export function usePublicItem(id: string | null, refetchInterval: number | false = false) {
   const query = useQuery({
+    refetchInterval,
     queryKey: ['public-item', id],
     enabled: !!id,
     retry: 2,

@@ -4,6 +4,7 @@ import { use, useState } from 'react';
 import { encodeFunctionData } from 'viem';
 import { Ban, Check, Clock, Loader2, ShieldCheck, XCircle } from 'lucide-react';
 import { Faucets } from '@/app/checkout/[sessionId]/live-settlement';
+import { PhoneQr } from '@/components/pay-by-phone';
 import { EvmWallet } from '@/components/evm-wallet';
 import { Notice, PublicShell } from '@/components/public-shell';
 import { ChainBadge } from '@/components/ui/chain-badge';
@@ -96,6 +97,7 @@ function Deposit({ hold, onDone }: { hold: HoldRecord; onDone: () => void }) {
       <EvmWallet>
         <Button className="w-full" busy={busy} onClick={submit}>Put {amount} on hold</Button>
       </EvmWallet>
+      {!busy && <PhoneQr className="mt-5" />}
       {step && <p className="mt-3 text-center text-sm text-gray-600">{step}</p>}
       <Faucets chain={chain} />
     </div>

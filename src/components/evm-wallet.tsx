@@ -2,6 +2,7 @@
 
 import type { ReactNode } from 'react';
 import { Wallet } from 'lucide-react';
+import { OpenInWallet } from '@/components/pay-by-phone';
 import { Button, useAction } from '@/components/ui/form';
 import { useEvm } from '@/hooks/use-evm';
 import { truncateAddress } from '@/lib/utils';
@@ -12,7 +13,12 @@ export function EvmWallet({ mustBe, children }: { mustBe?: string; children: Rea
   const { run } = useAction();
   if (!address) {
     return connectors.length === 0
-      ? <p className="text-center text-sm text-gray-500">No wallet found in this browser. Install MetaMask or open this page in your wallet’s browser.</p>
+      ? (
+        <>
+          <p className="text-center text-sm text-gray-500 pointer-coarse:hidden">No wallet found in this browser. Install one such as MetaMask, then reload.</p>
+          <OpenInWallet chain="base" />
+        </>
+      )
       : (
         <div className="space-y-2">
           {connectors.map(connector => (
