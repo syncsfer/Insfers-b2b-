@@ -1,7 +1,8 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { Suspense, useState, useMemo } from 'react';
 import Link from 'next/link';
+import { useSearchParams } from 'next/navigation';
 import { Plus, Send, Eye, Copy, ExternalLink, CheckCircle2, Bot, Wallet, Package, Search, X, Mail } from 'lucide-react';
 import { StatusPill } from '@/components/ui/status-pill';
 import { CoinBadge, Money } from '@/components/ui/coin-badge';
@@ -14,11 +15,11 @@ import { renderInvoiceEmail } from '@/lib/email';
 import { formatRelativeTime, formatDate } from '@/lib/utils';
 import { PayoutFields, payoutNeeds } from '@/components/payout-fields';
 import { usePayoutAddresses } from '@/lib/payout-addresses';
-import { useInvoices } from '@/lib/records';
+import { useInvoices, useRecords } from '@/lib/records';
 import { payableChains } from '@/lib/settlement';
 import { mockAgents, mockCatalogItems, mockCatalogCategories } from '@/lib/mock-data';
-import { useCollection, newId } from '@/lib/use-collection';
-import type { Invoice, InvoiceItem, Currency } from '@/types';
+import { newId } from '@/lib/use-collection';
+import type { CatalogCategory, CatalogItem, Invoice, InvoiceItem, Currency } from '@/types';
 import { formatAmount, getCoin } from '@/lib/currencies';
 import { CurrencySelect, CurrencyHint } from '@/components/ui/currency-select';
 import { useCurrencySettings } from '@/lib/currency-settings';
@@ -34,6 +35,10 @@ const tabs = [
 ];
 
 export default function InvoicesPage() {
+  return <Suspense><Invoices /></Suspense>;
+}
+
+function Invoices() {
   const { toast } = useToast();
   const [activeTab, setActiveTab] = useState('all');
   const [createOpen, setCreateOpen] = useState(false);
@@ -58,8 +63,8 @@ export default function InvoicesPage() {
   const [catalogOpen, setCatalogOpen] = useState(false);
   const [catalogSearch, setCatalogSearch] = useState('');
 
-  const { items: catalogItems } = useCollection('catalog-items', mockCatalogItems);
-  const { items: catalogCategories } = useCollection('catalog-categories', mockCatalogCategories);
+  const { items: catalogItems } = useRecords<CatalogItem>('catalog-items', mockCatalogItems);
+  const { items: catalogCategories } = useRecords<CatalogCategory>('catalog-categories', mockCatalogCategories);
   const catalogById = useMemo(() => new Map(catalogItems.map(i => [i.id, i])), [catalogItems]);
   const categoryById = useMemo(() => new Map(catalogCategories.map(c => [c.id, c])), [catalogCategories]);
 
@@ -105,6 +110,16 @@ export default function InvoicesPage() {
     setLineItems(prev => prev.filter(l => catalogById.get(l.itemId)?.currency === next));
   };
 
+  // Opened from the catalog with ?item=, once that item has loaded.
+  const requested = catalogById.get(useSearchParams().get('item') ?? '');
+  const [openedFor, setOpenedFor] = useState('');
+  if (requested?.active && openedFor !== requested.id) {
+    setOpenedFor(requested.id);
+    setPickedCurrency(requested.currency);
+    setLineItems([{ itemId: requested.id, quantity: 1 }]);
+    setCreateOpen(true);
+  }
+
   const lineTotal = lineItems.reduce((sum, l) => {
     const item = catalogById.get(l.itemId);
     return item && item.currency === invoiceCurrency ? sum + item.price * l.quantity : sum;
@@ -128,6 +143,7 @@ export default function InvoicesPage() {
         quantity: l.quantity,
         unit_price: item.price,
         amount: item.price * l.quantity,
+        catalog_id: item.id,
       }];
     });
 

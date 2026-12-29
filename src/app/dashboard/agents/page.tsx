@@ -1,609 +1,201 @@
 'use client';
 
-import { useState, useMemo } from 'react';
+import { useState } from 'react';
 import Link from 'next/link';
-import {
-  Bot, Plus, Wallet, Zap, Pause, Play, Settings, Copy, ArrowRight,
-  CheckCircle2, XCircle, Clock, AlertTriangle, FileText, Send,
-  BarChart3, RefreshCw, Shield, Eye, TrendingUp, Activity,
-  CreditCard, Brain, Cpu, CircleDollarSign,
-} from 'lucide-react';
-import { StatusPill } from '@/components/ui/status-pill';
-import { ChainBadge } from '@/components/ui/chain-badge';
-import { WalletChip } from '@/components/ui/wallet-chip';
+import { Bot, Copy, KeyRound, Pause, Pencil, Play, Plus, Trash2 } from 'lucide-react';
+import { Button, Empty, Field, inputClass, PageHeader, parseMinor, Tabs, useAction, useCopy } from '@/components/ui/form';
 import { Modal } from '@/components/ui/modal';
-import { useToast } from '@/components/ui/toast';
-import { formatUSDC, formatRelativeTime, truncateAddress } from '@/lib/utils';
-import { mockAgents, mockAgentActions, mockPayments, mockInvoices } from '@/lib/mock-data';
-import type { AIAgent, AgentAction, AgentCapability, AgentStatus, Chain } from '@/types';
+import { StatusPill } from '@/components/ui/status-pill';
+import { useAccountInfo } from '@/lib/account';
+import { api } from '@/lib/api';
+import { formatAmount } from '@/lib/currencies';
+import { mockAgentActions, mockAgents } from '@/lib/mock-data';
+import { useList, useRecords } from '@/lib/records';
+import { useTransfers } from '@/lib/transfers';
+import { formatRelativeTime, formatUSDC } from '@/lib/utils';
+import type { Currency } from '@/types';
 
-const capabilityConfig: Record<AgentCapability, { label: string; icon: React.ElementType; color: string }> = {
-  create_invoice:       { label: 'Create Invoices',     icon: FileText,   color: 'text-blue-600 bg-blue-50' },
-  send_payment:         { label: 'Send Payments',       icon: Send,       color: 'text-green-600 bg-green-50' },
-  collect_payment:      { label: 'Collect Payments',    icon: CreditCard, color: 'text-purple-600 bg-purple-50' },
-  generate_report:      { label: 'Generate Reports',    icon: BarChart3,  color: 'text-orange-600 bg-orange-50' },
-  manage_subscriptions: { label: 'Manage Subscriptions', icon: RefreshCw, color: 'text-indigo-600 bg-indigo-50' },
-  issue_refund:         { label: 'Issue Refunds',       icon: RefreshCw,  color: 'text-red-600 bg-red-50' },
-  monitor_activity:     { label: 'Monitor Activity',    icon: Eye,        color: 'text-gray-600 bg-gray-50' },
+interface Agent {
+  id: string; name: string; description: string; permissions: string[];
+  /** US cents. */
+  tx_limit: number; daily_limit: number; paused: boolean; created_at: string;
+}
+interface Activity {
+  id: string; agent_id: string; action: string; summary: string; ok: boolean;
+  amount: number | null; currency: Currency | null; ref: string | null; created_at: string;
+}
+
+const PERMISSIONS: Record<string, { label: string; text: string }> = {
+  create_invoice: { label: 'Create invoices', text: 'Invoices are live straight away' },
+  collect_payment: { label: 'Create payment links', text: 'Paid into your settlement wallet' },
+  send_payment: { label: 'Ask to send money', text: 'Nothing moves until you sign' },
+  issue_refund: { label: 'Ask to refund', text: 'Nothing moves until you sign' },
+  monitor_activity: { label: 'Read payments and invoices', text: 'Includes customer emails' },
 };
-
-const actionTypeIcons: Record<string, React.ElementType> = {
-  invoice_created: FileText,
-  payment_sent: Send,
-  payment_collected: CreditCard,
-  report_generated: BarChart3,
-  subscription_renewed: RefreshCw,
-  refund_issued: RefreshCw,
-  anomaly_detected: AlertTriangle,
-  reminder_sent: Clock,
-};
-
-function AgentCard({ agent, onToggle, onConfigure }: { agent: AIAgent; onToggle: () => void; onConfigure: () => void }) {
-  const spendPercent = agent.spending_limit_daily > 0 ? Math.round((agent.spent_today / agent.spending_limit_daily) * 100) : 0;
-
-  return (
-    <div className={`bg-white border rounded-xl overflow-hidden ${agent.status === 'active' ? 'border-gray-200' : 'border-gray-200 opacity-70'}`}>
-      <div className="p-5">
-        <div className="flex items-start justify-between mb-4">
-          <div className="flex items-center gap-3">
-            <div className={`w-10 h-10 rounded-xl flex items-center justify-center ${agent.status === 'active' ? 'bg-blue-600' : 'bg-gray-400'}`}>
-              <Bot size={20} className="text-white" />
-            </div>
-            <div>
-              <h3 className="text-sm font-bold text-gray-900">{agent.name}</h3>
-              <div className="flex items-center gap-2 mt-0.5">
-                <span className={`inline-flex items-center gap-1 text-[10px] font-semibold px-1.5 py-0.5 rounded-full ${
-                  agent.status === 'active' ? 'bg-green-50 text-green-700 border border-green-200' :
-                  agent.status === 'paused' ? 'bg-amber-50 text-amber-700 border border-amber-200' :
-                  'bg-gray-50 text-gray-500 border border-gray-200'
-                }`}>
-                  <span className={`w-1.5 h-1.5 rounded-full ${agent.status === 'active' ? 'bg-green-500' : agent.status === 'paused' ? 'bg-amber-500' : 'bg-gray-400'}`} />
-                  {agent.status.charAt(0).toUpperCase() + agent.status.slice(1)}
-                </span>
-                <ChainBadge chain={agent.chain} showLabel={false} />
-              </div>
-            </div>
-          </div>
-          <div className="flex items-center gap-1">
-            <button onClick={onToggle} className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400" title={agent.status === 'active' ? 'Pause agent' : 'Resume agent'}>
-              {agent.status === 'active' ? <Pause size={14} /> : <Play size={14} />}
-            </button>
-            <button onClick={onConfigure} className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400" title="Configure">
-              <Settings size={14} />
-            </button>
-          </div>
-        </div>
-
-        <p className="text-xs text-gray-500 leading-relaxed mb-4">{agent.description}</p>
-
-        {/* Agent wallet */}
-        <div className="bg-gray-50 rounded-lg p-3 mb-4">
-          <div className="flex items-center justify-between mb-1">
-            <span className="text-[10px] font-medium text-gray-500 uppercase tracking-wider">Agent Wallet</span>
-            <span className="text-xs font-bold text-gray-900">{formatUSDC(agent.wallet_balance)}</span>
-          </div>
-          <div className="flex items-center gap-2">
-            <span className="text-[11px] font-mono text-gray-400">{truncateAddress(agent.wallet_address)}</span>
-            <Wallet size={10} className="text-gray-300" />
-          </div>
-        </div>
-
-        {/* Capabilities */}
-        <div className="flex flex-wrap gap-1.5 mb-4">
-          {agent.capabilities.map(cap => {
-            const cfg = capabilityConfig[cap];
-            return (
-              <span key={cap} className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium ${cfg.color}`}>
-                <cfg.icon size={10} /> {cfg.label}
-              </span>
-            );
-          })}
-        </div>
-
-        {/* Spending */}
-        <div className="mb-3">
-          <div className="flex items-center justify-between text-[11px] mb-1">
-            <span className="text-gray-500">Daily spend</span>
-            <span className="font-medium text-gray-700">{formatUSDC(agent.spent_today)} / {formatUSDC(agent.spending_limit_daily)}</span>
-          </div>
-          <div className="w-full h-1.5 bg-gray-100 rounded-full overflow-hidden">
-            <div
-              className={`h-full rounded-full transition-all ${spendPercent > 80 ? 'bg-red-500' : spendPercent > 50 ? 'bg-amber-500' : 'bg-blue-500'}`}
-              style={{ width: `${Math.min(spendPercent, 100)}%` }}
-            />
-          </div>
-        </div>
-
-        {/* Stats */}
-        <div className="grid grid-cols-3 gap-3 pt-3 border-t border-gray-100">
-          <div>
-            <div className="text-lg font-bold text-gray-900">{agent.actions_today}</div>
-            <div className="text-[10px] text-gray-400">Today</div>
-          </div>
-          <div>
-            <div className="text-lg font-bold text-gray-900">{agent.total_actions}</div>
-            <div className="text-[10px] text-gray-400">Total actions</div>
-          </div>
-          <div>
-            <div className="text-lg font-bold text-gray-900">{formatUSDC(agent.total_volume)}</div>
-            <div className="text-[10px] text-gray-400">Volume</div>
-          </div>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function ActionRow({ action }: { action: AgentAction }) {
-  const Icon = actionTypeIcons[action.type] || Activity;
-  return (
-    <div className="flex items-start gap-3 py-3 border-b border-gray-50 last:border-0">
-      <div className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 ${
-        action.status === 'completed' ? 'bg-green-50 text-green-600' :
-        action.status === 'failed' ? 'bg-red-50 text-red-600' :
-        'bg-amber-50 text-amber-600'
-      }`}>
-        <Icon size={14} />
-      </div>
-      <div className="flex-1 min-w-0">
-        <div className="flex items-center gap-2">
-          <span className="text-sm font-medium text-gray-900">{action.title}</span>
-          {action.status === 'failed' && <span className="text-[10px] font-semibold text-red-600 bg-red-50 px-1.5 py-0.5 rounded-full border border-red-200">Failed</span>}
-          {action.status === 'pending' && <span className="text-[10px] font-semibold text-amber-600 bg-amber-50 px-1.5 py-0.5 rounded-full border border-amber-200">Pending</span>}
-        </div>
-        <p className="text-xs text-gray-500 mt-0.5">{action.description}</p>
-        <div className="flex items-center gap-3 mt-1 text-[10px] text-gray-400">
-          <span className="font-medium text-gray-500">{action.agent_name}</span>
-          <span>{formatRelativeTime(action.created_at)}</span>
-          {action.amount && <span className="font-medium text-gray-600">{formatUSDC(action.amount)}</span>}
-          {action.tx_hash && <span className="font-mono">{truncateAddress(action.tx_hash)}</span>}
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function DetectionBadge({ type, agentName }: { type: 'human' | 'agent'; agentName?: string | null }) {
-  if (type === 'agent') {
-    return (
-      <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-purple-50 text-purple-700 border border-purple-200" title={agentName ? `Agent: ${agentName}` : 'AI Agent'}>
-        <Bot size={9} /> Agent
-      </span>
-    );
-  }
-  return (
-    <span className="inline-flex items-center gap-1 px-1.5 py-0.5 rounded-full text-[10px] font-semibold bg-gray-50 text-gray-500 border border-gray-200">
-      <Wallet size={9} /> Wallet
-    </span>
-  );
-}
-
-const allCapabilities: AgentCapability[] = ['create_invoice', 'send_payment', 'collect_payment', 'generate_report', 'manage_subscriptions', 'issue_refund', 'monitor_activity'];
-const allChains: Chain[] = ['base', 'ethereum', 'polygon', 'arbitrum', 'optimism'];
+const SAMPLE: Agent[] = mockAgents.map(a => ({
+  id: a.id, name: a.name, description: a.description, permissions: a.capabilities.filter(c => c in PERMISSIONS),
+  tx_limit: a.spending_limit_per_tx, daily_limit: a.spending_limit_daily, paused: a.status !== 'active', created_at: a.created_at,
+}));
+const SAMPLE_ACTIVITY: Activity[] = mockAgentActions.map(a => ({
+  id: a.id, agent_id: a.agent_id, action: a.type, summary: a.title, ok: a.status !== 'failed', amount: a.amount,
+  currency: 'USDC', ref: a.entity_id, created_at: a.created_at,
+}));
 
 export default function AgentsPage() {
-  const { toast } = useToast();
-  const [activeTab, setActiveTab] = useState<'agents' | 'activity' | 'detection'>('agents');
-  const [createOpen, setCreateOpen] = useState(false);
-  const [configAgent, setConfigAgent] = useState<AIAgent | null>(null);
-
-  // Create form state
-  const [newName, setNewName] = useState('');
-  const [newDesc, setNewDesc] = useState('');
-  const [newChain, setNewChain] = useState<Chain>('base');
-  const [newCaps, setNewCaps] = useState<AgentCapability[]>([]);
-  const [newDailyLimit, setNewDailyLimit] = useState('5000');
-  const [newTxLimit, setNewTxLimit] = useState('1000');
-
-  // Detection data
-  const agentPayments = mockPayments.filter(p => p.initiated_by === 'agent');
-  const humanPayments = mockPayments.filter(p => p.initiated_by === 'human');
-  const agentCreatedInvoices = mockInvoices.filter(i => i.created_by === 'agent');
-  const agentPaidInvoices = mockInvoices.filter(i => i.paid_by === 'agent');
-
-  const agentNameMap: Record<string, string> = {};
-  for (const a of mockAgents) agentNameMap[a.id] = a.name;
-
-  const closeCreate = () => {
-    setCreateOpen(false);
-    setNewName('');
-    setNewDesc('');
-    setNewChain('base');
-    setNewCaps([]);
-    setNewDailyLimit('5000');
-    setNewTxLimit('1000');
-  };
-
-  const toggleCap = (cap: AgentCapability) => {
-    setNewCaps(prev => prev.includes(cap) ? prev.filter(c => c !== cap) : [...prev, cap]);
-  };
-
-  const tabs = [
-    { key: 'agents', label: 'My Agents', count: mockAgents.length },
-    { key: 'activity', label: 'Activity Feed', count: mockAgentActions.length },
-    { key: 'detection', label: 'Agent Detection', count: agentPayments.length + agentPaidInvoices.length },
-  ] as const;
+  const agents = useRecords<Agent>('agents', SAMPLE);
+  const activity = useList<Activity>('agent-activity', SAMPLE_ACTIVITY);
+  const transfers = useTransfers();
+  const { account } = useAccountInfo();
+  const [tab, setTab] = useState<'agents' | 'activity' | 'guide'>('agents');
+  const [editing, setEditing] = useState<Agent | 'new' | null>(null);
+  const [key, setKey] = useState<string | null>(null);
+  const { run } = useAction();
+  const waiting = transfers.items.filter(t => t.details?.agentId && t.status === 'draft' && t.recipient_address);
+  const issueKey = async (id: string) => setKey((await api<{ key: string }>(`/api/data/agent-keys/${id}`, 'POST', {})).key);
 
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-xl font-bold text-gray-900">AI Agents</h1>
-          <p className="text-sm text-gray-500 mt-1">Autonomous agents that execute financial actions on your behalf</p>
-        </div>
-        <button
-          onClick={() => setCreateOpen(true)}
-          className="inline-flex items-center gap-2 px-4 h-10 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700"
-        >
-          <Plus size={16} /> Create Agent
-        </button>
-      </div>
-
-      {/* Tabs */}
-      <div className="flex items-center gap-0 border-b border-gray-200 mb-6">
-        {tabs.map(tab => (
-          <button
-            key={tab.key}
-            onClick={() => setActiveTab(tab.key)}
-            className={`px-5 py-3 text-sm font-medium border-b-[3px] transition-colors ${
-              activeTab === tab.key ? 'text-blue-600 border-blue-600' : 'text-gray-500 border-transparent hover:text-gray-700'
-            }`}
-          >
-            {tab.label} ({tab.count})
-          </button>
-        ))}
-      </div>
-
-      {/* Agents tab */}
-      {activeTab === 'agents' && (
-        <div>
-          {/* Summary stats */}
-          <div className="grid grid-cols-4 gap-4 mb-6">
-            <div className="bg-white border border-gray-200 rounded-xl p-4">
-              <div className="text-xs text-gray-500 mb-1">Active Agents</div>
-              <div className="text-2xl font-bold text-gray-900">{mockAgents.filter(a => a.status === 'active').length}</div>
-            </div>
-            <div className="bg-white border border-gray-200 rounded-xl p-4">
-              <div className="text-xs text-gray-500 mb-1">Actions Today</div>
-              <div className="text-2xl font-bold text-gray-900">{mockAgents.reduce((s, a) => s + a.actions_today, 0)}</div>
-            </div>
-            <div className="bg-white border border-gray-200 rounded-xl p-4">
-              <div className="text-xs text-gray-500 mb-1">Total Agent Volume</div>
-              <div className="text-2xl font-bold text-gray-900">{formatUSDC(mockAgents.reduce((s, a) => s + a.total_volume, 0))}</div>
-            </div>
-            <div className="bg-white border border-gray-200 rounded-xl p-4">
-              <div className="text-xs text-gray-500 mb-1">Combined Balance</div>
-              <div className="text-2xl font-bold text-gray-900">{formatUSDC(mockAgents.reduce((s, a) => s + a.wallet_balance, 0))}</div>
-            </div>
-          </div>
-
-          {/* Agent cards */}
-          <div className="grid grid-cols-2 gap-4">
-            {mockAgents.map(agent => (
-              <AgentCard
-                key={agent.id}
-                agent={agent}
-                onToggle={() => toast(agent.status === 'active' ? `${agent.name} paused` : `${agent.name} resumed`)}
-                onConfigure={() => setConfigAgent(agent)}
-              />
-            ))}
-          </div>
+      <PageHeader title="AI Agents" description="Give an AI agent its own key to bill customers and prepare payments. Only you can sign them.">
+        <Button icon={Plus} onClick={() => setEditing('new')}>New agent</Button>
+      </PageHeader>
+      {waiting.length > 0 && (
+        <div className="mb-5 flex flex-wrap items-center justify-between gap-3 rounded-xl border border-blue-200 bg-blue-50 px-4 py-3 text-sm text-blue-900">
+          {waiting.length} request{waiting.length === 1 ? '' : 's'} from agents waiting for your signature
+          <Link href="/dashboard/actions" className="font-medium text-blue-700">Review</Link>
         </div>
       )}
-
-      {/* Activity tab */}
-      {activeTab === 'activity' && (
-        <div className="bg-white border border-gray-200 rounded-xl">
-          <div className="px-5 py-4 border-b border-gray-200">
-            <h2 className="text-sm font-semibold text-gray-900">Agent Activity</h2>
-            <p className="text-xs text-gray-500 mt-0.5">Real-time log of all actions taken by your AI agents</p>
-          </div>
-          <div className="px-5 py-2">
-            {mockAgentActions.map(action => (
-              <ActionRow key={action.id} action={action} />
-            ))}
-          </div>
+      {agents.real && !account?.payout && (
+        <div className="mb-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-900">
+          Agents need to know where you get paid before they can bill anyone. <Link href="/dashboard/wallets" className="font-medium underline">Save your settlement wallet</Link>
         </div>
       )}
-
-      {/* Detection tab */}
-      {activeTab === 'detection' && (
-        <div>
-          {/* Detection summary */}
-          <div className="bg-white border border-gray-200 rounded-xl p-6 mb-6">
-            <div className="flex items-center gap-3 mb-4">
-              <div className="w-10 h-10 rounded-xl bg-purple-100 flex items-center justify-center">
-                <Brain size={20} className="text-purple-600" />
-              </div>
-              <div>
-                <h2 className="text-sm font-bold text-gray-900">Agent vs. Wallet Detection</h2>
-                <p className="text-xs text-gray-500">Every transaction is classified as initiated by an AI agent or a human wallet</p>
-              </div>
-            </div>
-            <div className="grid grid-cols-4 gap-4">
-              <div className="bg-purple-50 rounded-lg p-4 border border-purple-100">
-                <div className="flex items-center gap-1.5 mb-1">
-                  <Bot size={14} className="text-purple-600" />
-                  <span className="text-xs font-medium text-purple-700">Agent Payments</span>
+      <Tabs value={tab} onChange={setTab} tabs={[
+        { value: 'agents', label: 'Agents', count: agents.items.length }, { value: 'activity', label: 'Activity' }, { value: 'guide', label: 'How to connect one' },
+      ]} />
+      {tab === 'agents' && (
+        <div className="grid gap-4 lg:grid-cols-2">
+          {agents.items.length === 0 && <Empty title={agents.error ?? (agents.loading ? 'Loading…' : 'No agents yet')} />}
+          {agents.items.map(a => (
+            <div key={a.id} className="rounded-xl border border-gray-200 bg-white p-5">
+              <div className="flex items-start justify-between gap-3">
+                <div className="flex gap-3">
+                  <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-blue-50 text-blue-600"><Bot size={18} /></div>
+                  <div><h3 className="font-semibold text-gray-900">{a.name}</h3><p className="text-sm text-gray-500">{a.description}</p></div>
                 </div>
-                <div className="text-xl font-bold text-purple-900">{agentPayments.length}</div>
-                <div className="text-[10px] text-purple-500">{formatUSDC(agentPayments.reduce((s, p) => s + p.amount, 0))} volume</div>
+                <StatusPill status={a.paused ? 'paused' : 'active'} size="sm" />
               </div>
-              <div className="bg-gray-50 rounded-lg p-4 border border-gray-100">
-                <div className="flex items-center gap-1.5 mb-1">
-                  <Wallet size={14} className="text-gray-600" />
-                  <span className="text-xs font-medium text-gray-700">Wallet Payments</span>
-                </div>
-                <div className="text-xl font-bold text-gray-900">{humanPayments.length}</div>
-                <div className="text-[10px] text-gray-500">{formatUSDC(humanPayments.reduce((s, p) => s + p.amount, 0))} volume</div>
+              <div className="mt-4 flex flex-wrap gap-1.5">
+                {a.permissions.map(p => <span key={p} className="rounded-md bg-gray-100 px-2 py-0.5 text-[11px] font-medium text-gray-600">{PERMISSIONS[p]?.label}</span>)}
               </div>
-              <div className="bg-blue-50 rounded-lg p-4 border border-blue-100">
-                <div className="flex items-center gap-1.5 mb-1">
-                  <FileText size={14} className="text-blue-600" />
-                  <span className="text-xs font-medium text-blue-700">Agent-Created Invoices</span>
-                </div>
-                <div className="text-xl font-bold text-blue-900">{agentCreatedInvoices.length}</div>
-                <div className="text-[10px] text-blue-500">{formatUSDC(agentCreatedInvoices.reduce((s, i) => s + i.amount, 0))} total</div>
-              </div>
-              <div className="bg-green-50 rounded-lg p-4 border border-green-100">
-                <div className="flex items-center gap-1.5 mb-1">
-                  <Bot size={14} className="text-green-600" />
-                  <span className="text-xs font-medium text-green-700">Agent-Paid Invoices</span>
-                </div>
-                <div className="text-xl font-bold text-green-900">{agentPaidInvoices.length}</div>
-                <div className="text-[10px] text-green-500">{formatUSDC(agentPaidInvoices.reduce((s, i) => s + i.amount, 0))} total</div>
+              <p className="mt-3 text-xs text-gray-500">Limits: {formatUSDC(a.tx_limit)} each, {formatUSDC(a.daily_limit)} a day</p>
+              <div className="mt-4 flex flex-wrap gap-2">
+                {agents.real && <Button small tone="plain" icon={KeyRound} onClick={() => { if (window.confirm(`Make a new key for ${a.name}? Its current key stops working.`)) run(() => issueKey(a.id)); }}>New key</Button>}
+                <Button small tone="plain" icon={Pencil} onClick={() => setEditing(a)}>Edit</Button>
+                <Button small tone="plain" icon={a.paused ? Play : Pause} onClick={() => run(() => agents.update(a.id, { paused: !a.paused }), a.paused ? 'Agent resumed' : 'Agent paused')}>{a.paused ? 'Resume' : 'Pause'}</Button>
+                <Button small tone="danger" icon={Trash2} onClick={() => { if (window.confirm(`Delete ${a.name}? Its key stops working at once.`)) run(() => agents.remove(a.id), 'Agent deleted'); }}>Delete</Button>
               </div>
             </div>
-          </div>
-
-          {/* Recent agent-initiated payments */}
-          <div className="bg-white border border-gray-200 rounded-xl mb-6">
-            <div className="px-5 py-4 border-b border-gray-200 flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-gray-900">Recent Payments — Agent Detection</h2>
-              <Link href="/dashboard/payments" className="text-xs text-blue-600 font-medium hover:text-blue-700">View all</Link>
-            </div>
-            <div className="divide-y divide-gray-50">
-              {mockPayments.slice(0, 15).map(p => (
-                <Link key={p.id} href={`/dashboard/payments/${p.id}`} className="flex items-center gap-3 px-5 py-3 hover:bg-gray-50 transition-colors">
-                  <DetectionBadge type={p.initiated_by} agentName={p.agent_id ? agentNameMap[p.agent_id] : null} />
-                  <StatusPill status={p.status} size="sm" />
-                  <span className="font-semibold text-sm text-gray-900 w-24 text-right">{formatUSDC(p.amount)}</span>
-                  <span className="text-xs text-gray-400 font-mono flex-1">{truncateAddress(p.from_address)}</span>
-                  {p.agent_id && <span className="text-[10px] text-purple-600 font-medium">{agentNameMap[p.agent_id]}</span>}
-                  <ChainBadge chain={p.chain} showLabel={false} />
-                  <span className="text-xs text-gray-400 w-20 text-right">{formatRelativeTime(p.created_at)}</span>
-                </Link>
-              ))}
-            </div>
-          </div>
-
-          {/* Invoice detection */}
-          <div className="bg-white border border-gray-200 rounded-xl">
-            <div className="px-5 py-4 border-b border-gray-200 flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-gray-900">Invoices — Agent Detection</h2>
-              <Link href="/dashboard/invoices" className="text-xs text-blue-600 font-medium hover:text-blue-700">View all</Link>
-            </div>
-            <div className="divide-y divide-gray-50">
-              {mockInvoices.map(inv => (
-                <div key={inv.id} className="flex items-center gap-3 px-5 py-3">
-                  <span className="text-sm font-mono text-gray-500 w-20">{inv.id}</span>
-                  <StatusPill status={inv.status} size="sm" />
-                  <span className="font-semibold text-sm text-gray-900 w-24 text-right">{formatUSDC(inv.amount)}</span>
-                  <div className="flex-1 flex items-center gap-2">
-                    <span className="text-[10px] text-gray-400">Created by:</span>
-                    <DetectionBadge type={inv.created_by} agentName={inv.agent_id ? agentNameMap[inv.agent_id] : null} />
-                    {inv.paid_by && (
-                      <>
-                        <span className="text-[10px] text-gray-400 ml-2">Paid by:</span>
-                        <DetectionBadge type={inv.paid_by} agentName={inv.paid_by_agent_id ? agentNameMap[inv.paid_by_agent_id] : null} />
-                      </>
-                    )}
-                  </div>
-                  <span className="text-xs text-gray-400">{formatRelativeTime(inv.created_at)}</span>
-                </div>
-              ))}
-            </div>
-          </div>
+          ))}
         </div>
       )}
-
-      {/* Create Agent Modal */}
-      <Modal
-        open={createOpen}
-        onClose={closeCreate}
-        title="Create AI Agent"
-        size="lg"
-        footer={
-          <div className="flex gap-3">
-            <button onClick={closeCreate} className="px-4 py-2 text-sm font-medium text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50">Cancel</button>
-            <button
-              onClick={() => {
-                toast(`Agent "${newName}" created with dedicated wallet`);
-                closeCreate();
-              }}
-              disabled={!newName || newCaps.length === 0}
-              className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50"
-            >
-              Create Agent
-            </button>
-          </div>
-        }
-      >
-        <div className="space-y-5">
-          <div>
-            <label className="text-sm font-medium text-gray-700">Agent Name</label>
-            <input value={newName} onChange={e => setNewName(e.target.value)} placeholder="e.g., Invoice Autopilot" className="w-full mt-1 px-3 py-2.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
-          </div>
-          <div>
-            <label className="text-sm font-medium text-gray-700">Description</label>
-            <textarea value={newDesc} onChange={e => setNewDesc(e.target.value)} placeholder="What should this agent do?" className="w-full mt-1 px-3 py-2.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500 h-16 resize-none" />
-          </div>
-
-          <div>
-            <label className="text-sm font-medium text-gray-700">Agent Wallet</label>
-            <div className="mt-1 bg-gray-50 border border-gray-200 rounded-lg p-3">
-              <div className="flex items-center gap-2 mb-2">
-                <Wallet size={14} className="text-gray-500" />
-                <span className="text-xs text-gray-500">A dedicated wallet will be created for this agent</span>
-              </div>
-              {/* The address does not exist until the agent is created, so show
-                  a placeholder rather than inventing one — a random value here
-                  also differed between server and client and re-rolled on every
-                  keystroke in this form. */}
-              <div className="text-xs font-mono text-gray-400">Assigned on creation</div>
-              <p className="text-[10px] text-gray-400 mt-1">Fund this wallet with USDC to enable the agent to execute transactions</p>
+      {tab === 'activity' && (
+        <div className="rounded-xl border border-gray-200 bg-white">
+          {activity.items.length === 0 && <p className="px-5 py-8 text-sm text-gray-500">{activity.loading ? 'Loading…' : 'Nothing yet. What agents do through the API shows here.'}</p>}
+          {activity.items.map(x => (
+            <div key={x.id} className="flex items-center justify-between gap-4 border-b border-gray-50 px-5 py-3 last:border-0">
+              <div><p className={`text-sm ${x.ok ? 'text-gray-900' : 'text-red-700'}`}>{x.summary}</p><p className="text-xs text-gray-400">{agents.items.find(a => a.id === x.agent_id)?.name ?? 'Deleted agent'}, {formatRelativeTime(x.created_at)}</p></div>
+              {x.amount !== null && x.currency && <span className="text-sm font-semibold">{formatAmount(x.amount, x.currency)} {x.currency}</span>}
             </div>
-          </div>
-
-          <div>
-            <label className="text-sm font-medium text-gray-700">Network</label>
-            <div className="flex flex-wrap gap-2 mt-2">
-              {allChains.map(c => (
-                <button
-                  key={c}
-                  onClick={() => setNewChain(c)}
-                  className={`px-3 py-1.5 rounded-lg border text-sm font-medium ${newChain === c ? 'border-blue-500 bg-blue-50 text-blue-700' : 'border-gray-200 text-gray-600 hover:bg-gray-50'}`}
-                >
-                  <ChainBadge chain={c} />
-                </button>
-              ))}
-            </div>
-          </div>
-
-          <div>
-            <label className="text-sm font-medium text-gray-700">Capabilities</label>
-            <p className="text-xs text-gray-500 mt-0.5 mb-2">What actions can this agent perform?</p>
-            <div className="grid grid-cols-2 gap-2">
-              {allCapabilities.map(cap => {
-                const cfg = capabilityConfig[cap];
-                const selected = newCaps.includes(cap);
-                return (
-                  <button
-                    key={cap}
-                    onClick={() => toggleCap(cap)}
-                    className={`flex items-center gap-2 p-3 rounded-lg border text-left text-sm ${
-                      selected ? 'border-blue-500 bg-blue-50' : 'border-gray-200 hover:bg-gray-50'
-                    }`}
-                  >
-                    <cfg.icon size={16} className={selected ? 'text-blue-600' : 'text-gray-400'} />
-                    <span className={`font-medium ${selected ? 'text-blue-700' : 'text-gray-600'}`}>{cfg.label}</span>
-                  </button>
-                );
-              })}
-            </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="text-sm font-medium text-gray-700">Daily Spending Limit (USDC)</label>
-              <input type="number" value={newDailyLimit} onChange={e => setNewDailyLimit(e.target.value)} className="w-full mt-1 px-3 py-2.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
-            </div>
-            <div>
-              <label className="text-sm font-medium text-gray-700">Per-Transaction Limit (USDC)</label>
-              <input type="number" value={newTxLimit} onChange={e => setNewTxLimit(e.target.value)} className="w-full mt-1 px-3 py-2.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
-            </div>
-          </div>
-
-          <div className="bg-amber-50 border border-amber-200 rounded-lg p-3">
-            <div className="flex items-start gap-2">
-              <AlertTriangle size={14} className="text-amber-600 mt-0.5 shrink-0" />
-              <div className="text-xs text-amber-800 leading-relaxed">
-                <strong>Security:</strong> The agent can only spend up to the limits you set and can only perform the capabilities you enable. All agent actions are logged and auditable. You can pause or disable the agent at any time.
-              </div>
-            </div>
-          </div>
+          ))}
         </div>
-      </Modal>
-
-      {/* Configure Agent Modal */}
-      <Modal
-        open={!!configAgent}
-        onClose={() => setConfigAgent(null)}
-        title={configAgent ? `Configure: ${configAgent.name}` : ''}
-        size="lg"
-        footer={
-          <div className="flex gap-3">
-            <button onClick={() => setConfigAgent(null)} className="px-4 py-2 text-sm font-medium text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50">Cancel</button>
-            <button onClick={() => { toast('Agent configuration saved'); setConfigAgent(null); }} className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700">
-              Save Changes
-            </button>
-          </div>
-        }
-      >
-        {configAgent && (
-          <div className="space-y-5">
-            <div className="bg-gray-50 rounded-lg p-4">
-              <div className="flex items-center gap-3">
-                <div className="w-10 h-10 rounded-xl bg-blue-600 flex items-center justify-center">
-                  <Bot size={20} className="text-white" />
-                </div>
-                <div className="flex-1">
-                  <h3 className="text-sm font-bold text-gray-900">{configAgent.name}</h3>
-                  <div className="text-xs text-gray-500 font-mono">{configAgent.id}</div>
-                </div>
-                <StatusPill status={configAgent.status} size="sm" />
-              </div>
-            </div>
-
-            <div>
-              <label className="text-sm font-medium text-gray-700">Agent Wallet</label>
-              <div className="mt-1 bg-gray-50 border border-gray-200 rounded-lg p-3 flex items-center justify-between">
-                <div>
-                  <div className="text-sm font-mono text-gray-700">{truncateAddress(configAgent.wallet_address)}</div>
-                  <div className="text-xs text-gray-500 mt-0.5">Balance: {formatUSDC(configAgent.wallet_balance)}</div>
-                </div>
-                <div className="flex gap-2">
-                  <button onClick={() => { navigator.clipboard.writeText(configAgent.wallet_address); toast('Address copied'); }} className="p-1.5 rounded-md hover:bg-gray-200 text-gray-400">
-                    <Copy size={14} />
-                  </button>
-                  <button onClick={() => toast('Top-up initiated')} className="px-3 py-1.5 text-xs font-medium text-blue-700 bg-blue-50 rounded-lg border border-blue-200 hover:bg-blue-100">
-                    Fund Wallet
-                  </button>
-                </div>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-4">
-              <div>
-                <label className="text-sm font-medium text-gray-700">Daily Spending Limit</label>
-                <input type="number" defaultValue={configAgent.spending_limit_daily / 100} className="w-full mt-1 px-3 py-2.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
-              </div>
-              <div>
-                <label className="text-sm font-medium text-gray-700">Per-Transaction Limit</label>
-                <input type="number" defaultValue={configAgent.spending_limit_per_tx / 100} className="w-full mt-1 px-3 py-2.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
-              </div>
-            </div>
-
-            <div>
-              <label className="text-sm font-medium text-gray-700">Enabled Capabilities</label>
-              <div className="grid grid-cols-2 gap-2 mt-2">
-                {allCapabilities.map(cap => {
-                  const cfg = capabilityConfig[cap];
-                  const enabled = configAgent.capabilities.includes(cap);
-                  return (
-                    <div key={cap} className={`flex items-center gap-2 p-3 rounded-lg border ${enabled ? 'border-blue-200 bg-blue-50' : 'border-gray-200'}`}>
-                      <input type="checkbox" defaultChecked={enabled} className="rounded" />
-                      <cfg.icon size={14} className={enabled ? 'text-blue-600' : 'text-gray-400'} />
-                      <span className={`text-sm ${enabled ? 'text-blue-700 font-medium' : 'text-gray-500'}`}>{cfg.label}</span>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-
-            <div className="flex gap-3 pt-2 border-t border-gray-200">
-              <button onClick={() => { toast(`${configAgent.name} ${configAgent.status === 'active' ? 'paused' : 'resumed'}`); setConfigAgent(null); }} className={`px-4 py-2 text-sm font-medium rounded-lg border ${configAgent.status === 'active' ? 'text-amber-700 border-amber-200 hover:bg-amber-50' : 'text-green-700 border-green-200 hover:bg-green-50'}`}>
-                {configAgent.status === 'active' ? 'Pause Agent' : 'Resume Agent'}
-              </button>
-              <button onClick={() => { toast(`${configAgent.name} disabled`); setConfigAgent(null); }} className="px-4 py-2 text-sm font-medium text-red-600 border border-red-200 rounded-lg hover:bg-red-50">
-                Disable Agent
-              </button>
-            </div>
-          </div>
-        )}
-      </Modal>
+      )}
+      {tab === 'guide' && <Guide />}
+      {editing && (
+        <AgentForm agent={editing === 'new' ? null : editing} onClose={() => setEditing(null)} onSave={async data => {
+          if (editing !== 'new') return agents.update(editing.id, data);
+          const id = await agents.add(data);
+          if (agents.real) await issueKey(id);
+        }} />
+      )}
+      {key && <KeyDialog value={key} onClose={() => { setKey(null); setTab('guide'); }} />}
     </div>
   );
 }
 
-export { DetectionBadge };
+function AgentForm({ agent, onSave, onClose }: { agent: Agent | null; onSave: (a: Partial<Agent>) => Promise<unknown>; onClose: () => void }) {
+  const [name, setName] = useState(agent?.name ?? '');
+  const [description, setDescription] = useState(agent?.description ?? '');
+  const [permissions, setPermissions] = useState(agent?.permissions ?? ['create_invoice', 'monitor_activity']);
+  const [tx, setTx] = useState(String((agent?.tx_limit ?? 10_000) / 100));
+  const [daily, setDaily] = useState(String((agent?.daily_limit ?? 50_000) / 100));
+  const { run, busy } = useAction();
+  const limits = { tx_limit: parseMinor(tx, 100), daily_limit: parseMinor(daily, 100) };
+  return (
+    <Modal open onClose={onClose} title={agent ? `Edit ${agent.name}` : 'New agent'} footer={<>
+      <Button tone="plain" onClick={onClose}>Cancel</Button>
+      <Button busy={busy} disabled={!name.trim() || !permissions.length || !(limits.tx_limit > 0) || !(limits.daily_limit > 0)}
+        onClick={async () => { if (await run(() => onSave({ name, description, permissions, ...limits, paused: agent?.paused ?? false }), 'Agent saved')) onClose(); }}>{agent ? 'Save' : 'Create agent'}</Button>
+    </>}>
+      <div className="space-y-4">
+        <Field label="Name"><input className={inputClass} value={name} onChange={e => setName(e.target.value)} placeholder="Billing assistant" /></Field>
+        <Field label="What it does"><input className={inputClass} value={description} onChange={e => setDescription(e.target.value)} /></Field>
+        <div className="space-y-2">
+          <p className="text-sm font-medium text-gray-700">What it may do</p>
+          {Object.entries(PERMISSIONS).map(([id, p]) => (
+            <label key={id} className="flex cursor-pointer items-start gap-2.5 text-sm">
+              <input type="checkbox" className="mt-1" checked={permissions.includes(id)} onChange={() => setPermissions(list => (list.includes(id) ? list.filter(x => x !== id) : [...list, id]))} />
+              <span><span className="text-gray-900">{p.label}</span> <span className="block text-xs text-gray-400">{p.text}</span></span>
+            </label>
+          ))}
+        </div>
+        <div className="grid grid-cols-2 gap-4">
+          <Field label="Most per transfer ($)" hint="Sends and refunds"><input className={inputClass} type="number" min="0" value={tx} onChange={e => setTx(e.target.value)} /></Field>
+          <Field label="Most per day ($)" hint="Sends and refunds"><input className={inputClass} type="number" min="0" value={daily} onChange={e => setDaily(e.target.value)} /></Field>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function KeyDialog({ value, onClose }: { value: string; onClose: () => void }) {
+  const copy = useCopy();
+  return (
+    <Modal open onClose={onClose} title="Your agent’s key" footer={<><Button tone="plain" onClick={onClose}>Done</Button><Button icon={Copy} onClick={() => copy(value, 'Key')}>Copy key</Button></>}>
+      <p className="text-sm text-gray-600">Copy it now. We do not keep it, so it cannot be shown again. Treat it like a password.</p>
+      <p className="mt-3 break-all rounded-lg bg-gray-50 p-3 font-mono text-xs text-gray-900">{value}</p>
+    </Modal>
+  );
+}
+
+function Guide() {
+  const copy = useCopy();
+  const base = typeof window === 'undefined' ? '' : window.location.origin;
+  const example = `curl ${base}/api/v1/invoices \\
+  -H "Authorization: Bearer YOUR_AGENT_KEY" \\
+  -H "Content-Type: application/json" \\
+  -d '{"customer_email": "customer@example.com", "currency": "USDC",
+       "items": [{"description": "Consulting", "unit_price": 5000, "quantity": 2}]}'`;
+  const calls = [
+    ['GET', 'me', 'Its name and permissions'], ['GET', 'payments', 'Payments received'], ['GET', 'invoices', 'All invoices'],
+    ['POST', 'invoices', 'customer_email, currency, items, and optionally due_in_days and memo'],
+    ['POST', 'payment_links', 'name, amount, currency'],
+    ['POST', 'transfers', 'amount, currency, network, to, and optionally label and memo'],
+    ['POST', 'refunds', 'payment_id, amount, and optionally reason and method (direct or claimable)'],
+  ];
+  return (
+    <div className="max-w-3xl space-y-5 rounded-xl border border-gray-200 bg-white p-6">
+      <p className="text-sm text-gray-600">Give your agent its key and this address. Amounts are in the coin’s smallest unit, so 5000 is 50.00 USDC. Networks are base, ethereum, polygon, arbitrum, optimism and solana.</p>
+      <div className="relative">
+        <pre className="overflow-x-auto rounded-lg bg-gray-900 p-4 text-xs text-gray-100">{example}</pre>
+        <Button small tone="plain" className="absolute right-2 top-2 bg-white" onClick={() => copy(example, 'Example')}>Copy</Button>
+      </div>
+      <table className="w-full text-left text-sm">
+        <tbody>
+          {calls.map(([method, path, text]) => (
+            <tr key={method + path} className="border-t border-gray-100"><td className="py-2 pr-4 align-top font-mono text-xs text-gray-500">{method}</td><td className="py-2 pr-4 align-top font-mono text-xs text-gray-900">/api/v1/{path}</td><td className="py-2 text-gray-600">{text}</td></tr>
+          ))}
+        </tbody>
+      </table>
+    </div>
+  );
+}

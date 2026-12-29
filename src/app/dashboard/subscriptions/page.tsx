@@ -1,230 +1,187 @@
 'use client';
 
-import { useState, useMemo } from 'react';
-import { Plus, Search, Pause, Play, X as XIcon, RotateCcw, MoreHorizontal } from 'lucide-react';
-import { StatusPill } from '@/components/ui/status-pill';
-import { WalletChip } from '@/components/ui/wallet-chip';
+import { useState } from 'react';
+import { Copy, Pause, Play, Plus, X } from 'lucide-react';
+import { PayoutFields, payoutNeeds } from '@/components/payout-fields';
+import { CurrencySelect } from '@/components/ui/currency-select';
 import { DataTable, type Column } from '@/components/ui/data-table';
+import {
+  Button, Empty, Field, inputClass, PageHeader, parseMinor, Stat, Tabs, useAction, useCopy,
+} from '@/components/ui/form';
 import { Modal } from '@/components/ui/modal';
-import { useToast } from '@/components/ui/toast';
-import { formatUSDC, formatRelativeTime } from '@/lib/utils';
-import { mockSubscriptions, mockPlans, mockCustomers } from '@/lib/mock-data';
-import { useCollection, newId } from '@/lib/use-collection';
-import type { Plan } from '@/types';
-import type { SubscriptionStatus, Subscription } from '@/types';
+import { StatusPill } from '@/components/ui/status-pill';
+import { api } from '@/lib/api';
+import { chainsFor } from '@/lib/balances';
+import { SUBSCRIPTION_INTERVALS, type SubscriptionInterval } from '@/lib/catalog-options';
+import { formatAmount, getCoin, toUsdCents } from '@/lib/currencies';
+import { mockCustomers, mockPlans, mockSubscriptions } from '@/lib/mock-data';
+import { usePayoutAddresses } from '@/lib/payout-addresses';
+import { useList, useRecords, useRefresh } from '@/lib/records';
+import { formatDay, formatUSDC } from '@/lib/utils';
+import type { Currency, Plan, SubscriptionRecord } from '@/types';
 
-const subTabs: { label: string; value: SubscriptionStatus | 'all' }[] = [
-  { label: 'All', value: 'all' as SubscriptionStatus | 'all' },
-  { label: 'Active', value: 'active' },
-  { label: 'Trialing', value: 'trialing' },
-  { label: 'Past Due', value: 'past_due' },
-  { label: 'Canceled', value: 'canceled' },
-];
+const SAMPLE: SubscriptionRecord[] = mockSubscriptions.map(s => ({
+  id: s.id, plan_id: mockPlans.find(p => p.name === s.plan_name)?.id ?? '', plan_name: s.plan_name, amount: s.amount,
+  currency: 'USDC', interval: s.interval, status: s.status as SubscriptionRecord['status'],
+  customer_email: mockCustomers.find(c => c.id === s.customer_id)?.email ?? 'Anonymous',
+  next_billing_at: s.next_billing_date, created_at: s.created_at, open_invoices: [], paid_count: 0,
+}));
+const PER_YEAR = { week: 52, month: 12, year: 1 };
+const monthly = (s: SubscriptionRecord) => toUsdCents(s.amount, s.currency) * PER_YEAR[s.interval] / 12;
+const price = (p: { amount: number; currency?: Currency; interval: string }) =>
+  `${formatAmount(p.amount, p.currency ?? 'USDC')} ${p.currency ?? 'USDC'} / ${p.interval}`;
+
+type Tab = SubscriptionRecord['status'] | 'all' | 'plans';
 
 export default function SubscriptionsPage() {
-  const { toast } = useToast();
-  const { items: plans, add: addPlan } = useCollection<Plan>('plans', mockPlans);
-  const [activeTab, setActiveTab] = useState<SubscriptionStatus | 'all'>('all');
-  const [search, setSearch] = useState('');
-  const [showPlans, setShowPlans] = useState(false);
-  const [createPlanOpen, setCreatePlanOpen] = useState(false);
-  const [planName, setPlanName] = useState('');
-  const [planAmount, setPlanAmount] = useState('');
-  const [planInterval, setPlanInterval] = useState<'week' | 'month' | 'year'>('month');
-  const [planTrial, setPlanTrial] = useState('0');
+  const { items, real, loading, error } = useList<SubscriptionRecord>('subscriptions', SAMPLE);
+  const plans = useRecords<Plan>('plans', mockPlans);
+  const refresh = useRefresh();
+  const { run } = useAction();
+  const copy = useCopy();
+  const [tab, setTab] = useState<Tab>('all');
+  const [adding, setAdding] = useState<'plan' | 'subscription' | null>(null);
 
-  const filtered = useMemo(() => {
-    let data = mockSubscriptions;
-    if (activeTab !== 'all') data = data.filter(s => s.status === activeTab);
-    if (search) {
-      const q = search.toLowerCase();
-      data = data.filter(s => s.id.includes(q) || s.plan_name.toLowerCase().includes(q) || s.customer_id.includes(q));
-    }
-    return data;
-  }, [activeTab, search]);
+  const setStatus = (id: string, status: 'active' | 'paused' | 'canceled', done: string) => run(async () => {
+    await api(`/api/data/subscriptions/${id}`, 'PATCH', { status });
+    await refresh();
+  }, done);
+  const live = items.filter(s => s.status === 'active' || s.status === 'past_due');
 
-  const tabCounts = useMemo(() => {
-    const c: Record<string, number> = { all: mockSubscriptions.length };
-    for (const s of mockSubscriptions) c[s.status] = (c[s.status] || 0) + 1;
-    return c;
-  }, []);
-
-  const getMRR = (s: Subscription) => s.interval === 'year' ? Math.floor(s.amount / 12) : s.amount;
-  const totalMRR = mockSubscriptions.filter(s => s.status === 'active' || s.status === 'trialing').reduce((sum, s) => sum + getMRR(s), 0);
-
-  const columns: Column<Subscription>[] = [
-    { key: 'status', header: 'Status', width: '100px', render: (s) => <StatusPill status={s.status} size="sm" /> },
+  const columns: Column<SubscriptionRecord>[] = [
+    { key: 'status', header: 'Status', width: '110px', render: s => <StatusPill status={s.status} size="sm" /> },
+    { key: 'customer', header: 'Customer', width: '220px', render: s => <span className="text-sm text-gray-900">{s.customer_email}</span> },
+    { key: 'plan', header: 'Plan', width: '200px', render: s => <div><div className="text-sm font-medium text-gray-900">{s.plan_name}</div><div className="text-xs text-gray-500">{price(s)}</div></div> },
+    { key: 'next', header: 'Next invoice', width: '120px', render: s => <span className="text-sm text-gray-600">{s.status === 'canceled' || s.status === 'paused' ? '-' : formatDay(s.next_billing_at)}</span> },
+    { key: 'invoices', header: 'Invoices', width: '140px', render: s => <span className="text-xs text-gray-500">{s.paid_count} paid, {s.open_invoices.length} open</span> },
     {
-      key: 'customer', header: 'Customer', width: '200px',
-      render: (s) => {
-        const cust = mockCustomers.find(c => c.id === s.customer_id);
-        return (
-          <div>
-            <div className="text-sm text-gray-900">{cust?.email || 'Anonymous'}</div>
-            <div className="text-[11px] font-mono text-gray-400">{cust?.wallet_address.slice(0, 10) || s.customer_id}...</div>
-          </div>
-        );
-      },
-    },
-    {
-      key: 'plan', header: 'Plan', width: '160px',
-      render: (s) => (
-        <div>
-          <span className="text-sm font-medium text-gray-900">{s.plan_name}</span>
-          <span className="text-xs text-gray-500 ml-1">({formatUSDC(s.amount)}/{s.interval})</span>
+      key: 'actions', header: '', width: '200px', align: 'right',
+      render: s => real && s.status !== 'canceled' && (
+        <div className="flex justify-end gap-1.5">
+          <Button small icon={Copy} onClick={() => copy(`${window.location.origin}/s/${s.id}`, 'Customer page')}>Copy link</Button>
+          {s.status === 'paused'
+            ? <Button small tone="plain" aria-label="Resume" title="Resume" icon={Play} onClick={() => setStatus(s.id, 'active', 'Subscription resumed')} />
+            : <Button small tone="plain" aria-label="Pause" title="Pause" icon={Pause} onClick={() => setStatus(s.id, 'paused', 'Subscription paused')} />}
+          <Button small tone="danger" aria-label="Cancel" title="Cancel" icon={X} onClick={() => {
+            if (window.confirm(`Cancel ${s.customer_email}’s ${s.plan_name} subscription? No more invoices will be created.`)) setStatus(s.id, 'canceled', 'Subscription canceled');
+          }} />
         </div>
       ),
     },
-    {
-      key: 'next_billing', header: 'Next Billing', width: '130px',
-      render: (s) => {
-        if (s.status === 'canceled') return <span className="text-gray-300">-</span>;
-        const daysUntil = Math.ceil((new Date(s.next_billing_date).getTime() - Date.now()) / 86400000);
-        return <span className={`text-sm ${daysUntil <= 3 ? 'text-amber-600 font-medium' : 'text-gray-600'}`}>{daysUntil > 0 ? `${daysUntil} days` : 'Today'}</span>;
-      },
-    },
-    { key: 'mrr', header: 'MRR', width: '90px', align: 'right', render: (s) => <span className="text-sm font-semibold text-gray-900">{formatUSDC(getMRR(s))}</span> },
-    {
-      key: 'retry', header: 'Retries', width: '80px', align: 'center',
-      render: (s) => s.status === 'past_due' ? (
-        <span className="text-xs font-medium text-amber-600">{s.retry_count}/{s.max_retries}</span>
-      ) : <span className="text-gray-300">-</span>,
-    },
-    {
-      key: 'actions', header: '', width: '120px', align: 'right',
-      render: (s) => s.status === 'active' || s.status === 'trialing' ? (
-        <div className="flex gap-1">
-          <button onClick={e => { e.stopPropagation(); toast('Subscription paused'); }} className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400" title="Pause"><Pause size={14} /></button>
-          <button onClick={e => { e.stopPropagation(); toast('Subscription canceled'); }} className="p-1.5 rounded-md hover:bg-gray-100 text-gray-400 hover:text-red-500" title="Cancel"><XIcon size={14} /></button>
-        </div>
-      ) : s.status === 'past_due' ? (
-        <button onClick={e => { e.stopPropagation(); toast('Retry billing initiated'); }} className="px-2.5 py-1 text-xs font-medium text-blue-700 bg-blue-50 rounded-md hover:bg-blue-100 border border-blue-200">
-          <span className="flex items-center gap-1"><RotateCcw size={11} /> Retry</span>
-        </button>
-      ) : null,
-    },
   ];
 
+  const statuses: Tab[] = ['active', 'trialing', 'past_due', 'paused', 'canceled'];
   return (
     <div>
-      <div className="flex items-center justify-between mb-6">
-        <div>
-          <h1 className="text-xl font-bold text-gray-900">Subscriptions</h1>
-          <p className="text-sm text-gray-500 mt-1">MRR: <span className="font-semibold text-gray-900">{formatUSDC(totalMRR)}</span></p>
-        </div>
-        <div className="flex gap-2">
-          <button onClick={() => setShowPlans(!showPlans)} className="inline-flex items-center gap-2 px-4 h-10 text-sm font-medium text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50">
-            {showPlans ? 'Subscriptions' : 'View Plans'}
-          </button>
-          <button onClick={() => setCreatePlanOpen(true)} className="inline-flex items-center gap-2 px-4 h-10 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700">
-            <Plus size={16} /> Create plan
-          </button>
-        </div>
+      <PageHeader title="Subscriptions" description="Each period creates an invoice for the customer to pay">
+        <Button tone="plain" icon={Plus} onClick={() => setAdding('plan')}>Create plan</Button>
+        {real && <Button icon={Plus} disabled={!plans.items.some(p => p.active)} onClick={() => setAdding('subscription')}>Add subscriber</Button>}
+      </PageHeader>
+      <div className="mb-6 grid gap-4 sm:grid-cols-3">
+        <Stat label="Monthly recurring revenue" value={`≈ ${formatUSDC(Math.round(live.reduce((sum, s) => sum + monthly(s), 0)))}`} note="US dollar equivalent" />
+        <Stat label="Active subscribers" value={live.length} />
+        <Stat label="Past due" value={items.filter(s => s.status === 'past_due').length} />
       </div>
-
-      {showPlans ? (
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          {plans.map(p => (
-            <div key={p.id} className="bg-white border border-gray-200 rounded-xl p-5">
-              <div className="flex items-center justify-between">
-                <h3 className="text-base font-semibold text-gray-900">{p.name}</h3>
-                {!p.active && <span className="text-[10px] font-medium text-gray-400 bg-gray-100 px-1.5 py-0.5 rounded">Inactive</span>}
-              </div>
-              <div className="mt-2">
-                <span className="text-2xl font-bold text-gray-900">{formatUSDC(p.amount)}</span>
-                <span className="text-sm text-gray-500">/{p.interval}</span>
-              </div>
-              {p.trial_days > 0 && <p className="text-xs text-blue-600 mt-1">{p.trial_days}-day free trial</p>}
-              <div className="mt-3 text-xs text-gray-500">
-                {p.subscriber_count} active subscribers
-              </div>
+      <Tabs value={tab} onChange={setTab} tabs={[
+        { value: 'all', label: 'All', count: items.length },
+        ...statuses.map(value => ({ value, label: value === 'past_due' ? 'Past due' : value[0].toUpperCase() + value.slice(1), count: items.filter(s => s.status === value).length })),
+        { value: 'plans', label: 'Plans', count: plans.items.length },
+      ]} />
+      {tab === 'plans' ? <>
+        {plans.items.length === 0 && <Empty title={plans.loading ? 'Loading…' : 'No plans yet'}>Create a plan, then add the customers who are on it.</Empty>}
+        <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
+          {plans.items.map(p => (
+            <div key={p.id} className="rounded-xl border border-gray-200 bg-white p-5">
+              <h3 className="font-semibold text-gray-900">{p.name}</h3>
+              <p className="mt-2 text-lg font-bold text-gray-900">{price(p)}</p>
+              {p.trial_days > 0 && <p className="mt-1 text-xs text-blue-600">{p.trial_days}-day free trial</p>}
+              <p className="mt-2 text-xs text-gray-500">{real ? live.filter(s => s.plan_id === p.id).length : p.subscriber_count} active subscribers</p>
+              <button onClick={() => run(() => plans.update(p.id, { active: !p.active }))} className="mt-3 text-xs font-medium text-blue-600">
+                {p.active ? 'Stop new subscribers' : 'Reopen to subscribers'}
+              </button>
             </div>
           ))}
         </div>
-      ) : (
-        <>
-          <div className="flex items-center gap-0 border-b border-gray-200 mb-4">
-            {subTabs.map(tab => (
-              <button
-                key={tab.value}
-                onClick={() => setActiveTab(tab.value)}
-                className={`px-5 py-3 text-sm font-medium border-b-[3px] transition-colors ${
-                  activeTab === tab.value ? 'text-blue-600 border-blue-600' : 'text-gray-500 border-transparent hover:text-gray-700'
-                }`}
-              >
-                {tab.label} ({tabCounts[tab.value] || 0})
-              </button>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-3 mb-4">
-            <div className="relative flex-1 max-w-md">
-              <Search size={16} className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400" />
-              <input type="text" placeholder="Search by email, wallet, subscription ID..." value={search} onChange={e => setSearch(e.target.value)}
-                className="w-full pl-9 pr-4 py-2.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
-            </div>
-          </div>
-
-          <div className="bg-white border border-gray-200 rounded-xl overflow-hidden">
-            <DataTable columns={columns} data={filtered} keyExtractor={s => s.id} emptyMessage="No subscriptions found" />
-          </div>
-        </>
-      )}
-
-      {/* Create Plan Modal */}
-      <Modal
-        open={createPlanOpen}
-        onClose={() => setCreatePlanOpen(false)}
-        title="Create Subscription Plan"
-        footer={
-          <div className="flex gap-3">
-            <button onClick={() => setCreatePlanOpen(false)} className="px-4 py-2 text-sm font-medium text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50">Cancel</button>
-            <button onClick={() => {
-              addPlan({
-                id: newId('plan'),
-                merchant_address: '0x7777777777777777777777777777777777777777',
-                name: planName,
-                amount: Math.round(parseFloat(planAmount || '0') * 100),
-                interval: (planInterval as Plan['interval']) || 'month',
-                interval_seconds: 2592000,
-                trial_days: 0,
-                grace_period: 259200,
-                max_retries: 3,
-                active: true,
-                subscriber_count: 0,
-                created_at: new Date().toISOString(),
-              });
-              toast(`Plan "${planName}" created`);
-              setCreatePlanOpen(false);
-            }} disabled={!planName || !planAmount} className="px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50">Create plan</button>
-          </div>
-        }
-      >
-        <div className="space-y-4">
-          <div>
-            <label className="text-sm font-medium text-gray-700">Plan name</label>
-            <input value={planName} onChange={e => setPlanName(e.target.value)} placeholder="Pro Monthly" className="w-full mt-1 px-3 py-2.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
-          </div>
-          <div className="grid grid-cols-2 gap-4">
-            <div>
-              <label className="text-sm font-medium text-gray-700">Amount (USDC)</label>
-              <input type="number" value={planAmount} onChange={e => setPlanAmount(e.target.value)} placeholder="99.00" className="w-full mt-1 px-3 py-2.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
-            </div>
-            <div>
-              <label className="text-sm font-medium text-gray-700">Interval</label>
-              <select value={planInterval} onChange={e => setPlanInterval(e.target.value as 'week' | 'month' | 'year')} className="w-full mt-1 px-3 py-2.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500">
-                <option value="week">Weekly</option>
-                <option value="month">Monthly</option>
-                <option value="year">Yearly</option>
-              </select>
-            </div>
-          </div>
-          <div>
-            <label className="text-sm font-medium text-gray-700">Trial period (days)</label>
-            <input type="number" value={planTrial} onChange={e => setPlanTrial(e.target.value)} placeholder="0" className="w-full mt-1 px-3 py-2.5 text-sm border border-gray-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-500" />
-          </div>
+      </> : (
+        <div className="overflow-hidden rounded-xl border border-gray-200 bg-white">
+          <DataTable columns={columns} data={items.filter(s => tab === 'all' || s.status === tab)} keyExtractor={s => s.id}
+            emptyMessage={error ?? (loading ? 'Loading…' : plans.items.length ? 'No subscriptions here' : 'Create a plan to get started')} />
         </div>
-      </Modal>
+      )}
+      <p className="mt-3 text-xs text-gray-400">
+        Wallets cannot be charged automatically, so customers pay each invoice themselves. Send them their customer page once: it always shows what is due.
+      </p>
+      {adding === 'plan' && <NewPlan plans={plans} onClose={() => setAdding(null)} />}
+      {adding === 'subscription' && (
+        <NewSubscription plans={plans.items.filter(p => p.active)} onClose={() => setAdding(null)} onCreated={async id => {
+          await refresh();
+          copy(`${window.location.origin}/s/${id}`, 'Subscriber added. Customer page');
+          setAdding(null);
+        }} />
+      )}
     </div>
+  );
+}
+
+function NewPlan({ plans, onClose }: { plans: ReturnType<typeof useRecords<Plan>>; onClose: () => void }) {
+  const [name, setName] = useState('');
+  const [currency, setCurrency] = useState<Currency>('USDC');
+  const [amount, setAmount] = useState('');
+  const [interval, setInterval] = useState<SubscriptionInterval>('month');
+  const [trial, setTrial] = useState('0');
+  const { run, busy } = useAction();
+  const minor = parseMinor(amount, getCoin(currency).minorUnits);
+  const save = async () => {
+    if (await run(() => plans.add({ name, currency, amount: minor, interval, trial_days: Number(trial), active: true, subscriber_count: 0 }), `Plan “${name}” created`)) onClose();
+  };
+  return (
+    <Modal open onClose={onClose} title="Create plan" footer={<>
+      <Button tone="plain" onClick={onClose}>Cancel</Button>
+      <Button onClick={save} busy={busy} disabled={!name.trim() || !(minor > 0)}>Create plan</Button>
+    </>}>
+      <div className="space-y-4">
+        <Field label="Plan name"><input className={inputClass} value={name} onChange={e => setName(e.target.value)} placeholder="Pro Monthly" /></Field>
+        <Field label="Currency"><CurrencySelect value={currency} onChange={setCurrency} isDisabled={c => (chainsFor(c).length ? null : 'Not available yet')} /></Field>
+        <div className="grid grid-cols-3 gap-4">
+          <Field label={`Price (${currency})`}><input className={inputClass} type="number" min="0" value={amount} onChange={e => setAmount(e.target.value)} /></Field>
+          <Field label="Billed every">
+            <select className={inputClass} value={interval} onChange={e => setInterval(e.target.value as SubscriptionInterval)}>
+              {SUBSCRIPTION_INTERVALS.map(i => <option key={i} value={i}>{i}</option>)}
+            </select>
+          </Field>
+          <Field label="Free trial (days)"><input className={inputClass} type="number" min="0" max="365" value={trial} onChange={e => setTrial(e.target.value)} /></Field>
+        </div>
+      </div>
+    </Modal>
+  );
+}
+
+function NewSubscription({ plans, onClose, onCreated }: { plans: Plan[]; onClose: () => void; onCreated: (id: string) => Promise<void> }) {
+  const [planId, setPlanId] = useState(plans[0].id);
+  const [email, setEmail] = useState('');
+  const { payout, setPayout } = usePayoutAddresses();
+  const { run, busy } = useAction();
+  const currency = plans.find(p => p.id === planId)?.currency ?? 'USDC';
+  // Either wallet is enough: customers are offered the networks it covers.
+  const needs = payoutNeeds(currency, chainsFor(currency), payout);
+  const canPay = (!!payout.evm && needs.evmOk) || (!!payout.solana && needs.solanaOk);
+  return (
+    <Modal open onClose={onClose} title="Add subscriber" footer={<>
+      <Button tone="plain" onClick={onClose}>Cancel</Button>
+      <Button busy={busy} disabled={!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email) || !canPay} onClick={() => run(async () => {
+        const { id } = await api<{ id: string }>('/api/data/subscriptions', 'POST', { planId, email, payout });
+        await onCreated(id);
+      })}>Add subscriber</Button>
+    </>}>
+      <div className="space-y-4">
+        <Field label="Plan">
+          <select className={inputClass} value={planId} onChange={e => setPlanId(e.target.value)}>
+            {plans.map(p => <option key={p.id} value={p.id}>{p.name} ({price(p)})</option>)}
+          </select>
+        </Field>
+        <Field label="Customer email"><input className={inputClass} type="email" value={email} onChange={e => setEmail(e.target.value)} /></Field>
+        <PayoutFields needs={needs} payout={payout} setPayout={setPayout} note="One is enough." />
+      </div>
+    </Modal>
   );
 }

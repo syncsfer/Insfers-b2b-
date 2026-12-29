@@ -1,5 +1,6 @@
 import 'server-only';
 import type { Chain, Currency, Invoice, InvoiceItem, PaymentIntent, PaymentLink, PayoutAddresses } from '@/types';
+import type { PoolClient } from 'pg';
 import { newServerId } from './auth';
 import { query, transaction } from './db';
 import { verifyPayment } from './verify-payment';
@@ -44,6 +45,7 @@ interface InvoiceRow {
   id: string; user_id: string; customer_email: string; amount: string; currency: Currency;
   status: Invoice['status']; due_date: Date; paid_at: Date | null; payment_id: string | null;
   items: InvoiceItem[]; memo: string | null; payout: PayoutAddresses; created_at: Date; business_name: string;
+  source: string | null;
 }
 
 const INVOICES = `select i.*, u.business_name from invoices i join users u on u.id = i.user_id`;
@@ -53,7 +55,9 @@ const toInvoice = (r: InvoiceRow): Invoice => ({
   status: r.status === 'sent' && r.due_date < new Date() ? 'overdue' : r.status,
   due_date: r.due_date.toISOString(), paid_at: r.paid_at?.toISOString() ?? null,
   payment_intent_id: r.payment_id, items: r.items, memo: r.memo, payout: r.payout,
-  created_at: r.created_at.toISOString(), created_by: 'human', agent_id: null,
+  created_at: r.created_at.toISOString(), source: r.source,
+  created_by: r.source?.startsWith('ag_') ? 'agent' : 'human',
+  agent_id: r.source?.startsWith('ag_') ? r.source : null,
   paid_by: r.status === 'paid' ? 'human' : null, paid_by_agent_id: null,
 });
 
@@ -65,14 +69,15 @@ export async function listInvoices(userId: string): Promise<Invoice[]> {
 
 export async function createInvoice(userId: string, inv: {
   customerEmail: string; amount: number; currency: Currency; status: 'draft' | 'sent';
-  dueDate: Date; items: InvoiceItem[]; memo: string | null; payout: PayoutAddresses;
-}): Promise<string> {
+  dueDate: Date; items: InvoiceItem[]; memo: string | null; payout: PayoutAddresses; source?: string;
+}, client?: PoolClient): Promise<string> {
   const id = newServerId('inv');
-  await query(
-    `insert into invoices (id, user_id, customer_email, amount, currency, status, due_date, items, memo, payout)
-     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)`,
+  const run = (sql: string, values: unknown[]) => client ? client.query(sql, values) : query(sql, values);
+  await run(
+    `insert into invoices (id, user_id, customer_email, amount, currency, status, due_date, items, memo, payout, source)
+     values ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11)`,
     [id, userId, inv.customerEmail, inv.amount, inv.currency, inv.status, inv.dueDate,
-      JSON.stringify(inv.items), inv.memo, JSON.stringify(inv.payout)]);
+      JSON.stringify(inv.items), inv.memo, JSON.stringify(inv.payout), inv.source ?? null]);
   return id;
 }
 
@@ -103,6 +108,18 @@ export async function publicItem(id: string): Promise<PublicItem | null> {
   return item?.kind === 'link'
     ? { ...item, link: { ...item.link, payment_count: 0, total_collected: 0 } }
     : item;
+}
+
+/** Whether the merchant behind a link or invoice has blocked this wallet. */
+export async function isBlocked(id: string, wallet: string): Promise<boolean> {
+  const [row] = await query(
+    `select 1 from records r
+     where r.kind = 'customers' and (r.data->>'blocked')::boolean
+       and r.data->'wallets' ? $2
+       and r.user_id = coalesce((select user_id from payment_links where id = $1),
+                                (select user_id from invoices where id = $1))`,
+    [id, wallet.startsWith('0x') ? wallet.toLowerCase() : wallet]);
+  return !!row;
 }
 
 interface PaymentRow {

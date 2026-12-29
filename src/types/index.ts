@@ -10,7 +10,9 @@ export type HoldStatus = 'active' | 'captured' | 'released' | 'expired';
 export type SubscriptionStatus = 'active' | 'past_due' | 'canceled' | 'expired' | 'trialing';
 export type ConnectedAccountStatus = 'onboarding' | 'active' | 'suspended';
 export type PayoutStatus = 'pending' | 'processing' | 'completed' | 'failed';
-export type TransferStatus = 'draft' | 'pending' | 'confirming' | 'completed' | 'failed';
+/** 'draft' is saved but unsigned, and 'confirming' is signed but not yet proven on-chain. */
+export type TransferStatus = 'draft' | 'pending' | 'confirming' | 'completed' | 'failed' | 'canceled';
+export type TransferKind = 'send' | 'refund' | 'payout';
 
 export interface Transfer {
   id: string;
@@ -26,6 +28,21 @@ export interface Transfer {
   memo: string | null;
   created_at: string;
   confirmed_at: string | null;
+  /** Set on records from the database. */
+  kind?: TransferKind;
+  /** The payment a refund or payout comes from. */
+  ref?: string | null;
+  details?: TransferDetails;
+}
+
+export interface TransferDetails {
+  method?: 'direct' | 'claimable';
+  reason?: string;
+  email?: string | null;
+  claimExpiresAt?: string;
+  claimedAt?: string;
+  accountId?: string;
+  agentId?: string;
 }
 
 export interface SavedRecipient {
@@ -149,6 +166,8 @@ export interface Invoice {
   paid_at: string | null;
   payment_intent_id: string | null;
   items: InvoiceItem[];
+  /** The subscription or agent that created it. */
+  source?: string | null;
   /** Merchant wallets this invoice pays into, when it is stored in the database. */
   payout?: PayoutAddresses;
   memo: string | null;
@@ -164,6 +183,8 @@ export interface InvoiceItem {
   quantity: number;
   unit_price: number;
   amount: number;
+  /** The catalog item it was added from, so its sales can be counted. */
+  catalog_id?: string;
 }
 
 export interface WebhookEndpoint {
@@ -240,6 +261,8 @@ export interface Plan {
   merchant_address: string;
   name: string;
   amount: number;
+  /** Absent on sample plans, which are in USDC. */
+  currency?: Currency;
   interval: 'week' | 'month' | 'year';
   interval_seconds: number;
   trial_days: number;
@@ -476,4 +499,41 @@ export interface AgentDetection {
   agent_id: string | null;
   agent_name: string | null;
   confidence: number;
+}
+
+/** A hold stored in the database, with its money side read from the escrow contract. */
+export interface HoldRecord {
+  id: string;
+  chain: Exclude<Chain, 'solana'>;
+  currency: Currency;
+  amount: number;
+  captured_amount: number;
+  released_amount: number;
+  status: 'awaiting_deposit' | 'active' | 'captured' | 'released' | 'expired' | 'canceled';
+  merchant_address: string;
+  merchant_name: string;
+  /** Seconds the merchant has to capture, counted from the deposit. */
+  duration: number;
+  customer_email: string | null;
+  memo: string | null;
+  from_address: string | null;
+  expires_at: string | null;
+  created_at: string;
+}
+
+/** A subscription stored in the database. Each period creates an invoice. */
+export interface SubscriptionRecord {
+  id: string;
+  plan_id: string;
+  plan_name: string;
+  amount: number;
+  currency: Currency;
+  interval: 'week' | 'month' | 'year';
+  customer_email: string;
+  status: 'active' | 'trialing' | 'past_due' | 'paused' | 'canceled';
+  next_billing_at: string;
+  created_at: string;
+  /** Invoices sent and not yet paid. */
+  open_invoices: string[];
+  paid_count: number;
 }

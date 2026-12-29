@@ -1,331 +1,169 @@
 'use client';
 
 import { useState } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { encodeFunctionData, pad, zeroHash, type Address, type Hex } from 'viem';
+import { ArrowRight, Check, ExternalLink, Loader2 } from 'lucide-react';
+import { EvmWallet } from '@/components/evm-wallet';
+import { Button, ChainPicker, Empty, Field, inputClass, PageHeader, parseMinor, useAction } from '@/components/ui/form';
+import { Unconfirmed, useEvm } from '@/hooks/use-evm';
+import { api } from '@/lib/api';
 import {
-  ArrowRight,
-  CheckCircle2,
-  Clock,
-  XCircle,
-  Loader2,
-  ExternalLink,
-  Info,
-} from 'lucide-react';
-import {
-  SUPPORTED_SOURCE_CHAINS,
-  BRIDGE_STEP_LABELS,
-  type SourceChain,
-  type BridgeStep,
+  FORWARD_HOOK, MESSAGE_TRANSMITTER, messageTransmitterAbi, TOKEN_MESSENGER, tokenMessengerAbi,
+  type BridgeProgress, type BridgeQuote,
 } from '@/lib/bridge';
+import { formatAmount } from '@/lib/currencies';
+import { usePayoutAddresses } from '@/lib/payout-addresses';
+import { useRecords } from '@/lib/records';
+import { CHAIN_IDS, explorerTxUrl, isEvmAddress, networkLabel, tokenAddressFor, type EvmChain } from '@/lib/settlement';
+import { CCTP_DOMAINS } from '@/lib/bridge';
+import { formatRelativeTime, truncateAddress } from '@/lib/utils';
 
-type BridgeStatus = 'idle' | 'bridging' | 'success' | 'error';
+interface Bridge {
+  id: string; from: EvmChain; to: EvmChain; amount: number; recipient: string;
+  burn_hash: string; mint_hash: string | null; created_at: string;
+}
+const CHAINS = Object.keys(CHAIN_IDS) as EvmChain[];
+/** Cents to millionths of a USDC, which is what the contracts count in. */
+const UNITS = 10_000;
+const fee = (units: number) => `${(units / 1_000_000).toFixed(4)} USDC`;
 
 export default function BridgePage() {
-  const [sourceChain, setSourceChain] = useState<SourceChain>('Ethereum_Sepolia');
+  const bridges = useRecords<Bridge>('bridges', []);
+  return (
+    <div>
+      <PageHeader title="Bridge USDC" description="Move your own USDC between networks. It is burned on one and issued on the other by Circle, never wrapped." />
+      {!bridges.real && !bridges.loading ? (
+        <Empty title="Sign in to an account to bridge">A transfer takes a few minutes to arrive, so its progress has to be saved.</Empty>
+      ) : (
+        <div className="grid items-start gap-6 lg:grid-cols-2">
+          <BridgeForm onBurned={b => bridges.add(b)} />
+          <div className="rounded-xl border border-gray-200 bg-white">
+            <h2 className="border-b border-gray-100 px-5 py-3 text-sm font-semibold text-gray-900">Your transfers</h2>
+            {bridges.items.length === 0 && <p className="px-5 py-8 text-sm text-gray-500">{bridges.error ?? (bridges.loading ? 'Loading…' : 'Nothing bridged yet')}</p>}
+            {bridges.items.map(b => <BridgeRow key={b.id} bridge={b} onMinted={hash => bridges.update(b.id, { mint_hash: hash })} />)}
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+function BridgeForm({ onBurned }: { onBurned: (b: Omit<Bridge, 'id' | 'created_at'>) => Promise<unknown> }) {
+  const { address, send, approve } = useEvm();
+  const { payout } = usePayoutAddresses();
+  const [from, setFrom] = useState<EvmChain>('ethereum');
+  const [to, setTo] = useState<EvmChain>('base');
   const [amount, setAmount] = useState('');
-  const [sourceAddress, setSourceAddress] = useState('');
-  const [destinationAddress, setDestinationAddress] = useState('');
-  const [status, setStatus] = useState<BridgeStatus>('idle');
-  const [steps, setSteps] = useState<BridgeStep[]>([]);
-  const [error, setError] = useState('');
+  const [typed, setTyped] = useState<string | null>(null);
+  const [step, setStep] = useState('');
+  const { run, busy } = useAction();
+  const recipient = typed ?? (payout.evm || address || '');
+  const minor = parseMinor(amount, 100);
+  const units = minor > 0 ? minor * UNITS : 0;
 
-  const selectedChain = SUPPORTED_SOURCE_CHAINS.find((c) => c.value === sourceChain);
+  const quote = useQuery({
+    queryKey: ['bridge-quote', from, to, units],
+    enabled: units > 0 && from !== to,
+    staleTime: 30_000,
+    retry: 1,
+    queryFn: () => api<BridgeQuote>(`/api/data/bridge-status?from=${from}&to=${to}&units=${units}`),
+  });
+  const total = units + (quote.data?.maxFee ?? 0);
 
-  async function handleBridge() {
-    if (!amount || !sourceAddress || !destinationAddress) return;
-
-    setStatus('bridging');
-    setSteps([
-      { name: 'approve', state: 'pending' },
-      { name: 'burn', state: 'pending' },
-      { name: 'fetchAttestation', state: 'pending' },
-      { name: 'mint', state: 'pending' },
-    ]);
-    setError('');
-
+  const submit = () => run(async () => {
+    const { maxFee, finality } = quote.data!;
+    const token = tokenAddressFor('USDC', from) as Address;
+    setStep('Confirm in your wallet: allow Circle’s contract to take this amount.');
+    await approve(from, token, TOKEN_MESSENGER, BigInt(total));
+    setStep('Confirm in your wallet: send.');
     try {
-      const res = await fetch('/api/bridge', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ sourceChain, amount, sourceAddress, destinationAddress }),
+      await send(from, TOKEN_MESSENGER, encodeFunctionData({
+        abi: tokenMessengerAbi, functionName: 'depositForBurnWithHook',
+        args: [BigInt(total), CCTP_DOMAINS[to], pad(recipient as Address), token, zeroHash, BigInt(maxFee), finality, FORWARD_HOOK],
+      }), async hash => {
+        setStep('Sent. Saving it and waiting for the network…');
+        // Saved before it confirms, so closing the page now loses nothing.
+        await onBurned({ from, to, amount: minor, recipient, burn_hash: hash, mint_hash: null });
       });
-
-      const data = await res.json();
-
-      if (!res.ok || !data.success) {
-        setStatus('error');
-        setError(data.error || 'Bridge transfer failed');
-        return;
-      }
-
-      setSteps(data.steps || []);
-      setStatus('success');
-    } catch (err) {
-      setStatus('error');
-      setError(err instanceof Error ? err.message : 'Network error');
+      setAmount('');
+    } catch (error) {
+      if (error instanceof Unconfirmed) setAmount('');
+      throw error;
     }
-  }
+  }, 'Sent. It arrives on its own, usually within a few minutes.').finally(() => setStep(''));
 
   return (
-    <div className="space-y-6">
-      {/* Header */}
-      <div>
-        <h1 className="text-2xl font-bold text-gray-900">Bridge USDC</h1>
-        <p className="text-sm text-gray-500 mt-1">
-          Transfer USDC to Arc Testnet via Circle CCTP (Cross-Chain Transfer Protocol)
-        </p>
-      </div>
-
-      {/* Info banner */}
-      <div className="bg-blue-50 border border-blue-200 rounded-xl p-4 flex gap-3">
-        <Info size={18} className="text-blue-600 mt-0.5 shrink-0" />
-        <div className="text-sm text-blue-800">
-          <p className="font-medium">How CCTP bridging works</p>
-          <p className="mt-1 text-blue-700">
-            CCTP burns USDC on the source chain and mints an equivalent amount on Arc Testnet.
-            This is a native, permissionless mechanism — no wrapped tokens or liquidity pools required.
-            The process takes 4 steps: Approve, Burn, Fetch Attestation, and Mint.
-          </p>
+    <div className="space-y-5 rounded-xl border border-gray-200 bg-white p-6">
+      <div><p className="mb-1.5 text-sm font-medium text-gray-700">From</p>
+        <ChainPicker chains={CHAINS} value={from} onChange={c => { if (c === to) setTo(from); setFrom(c as EvmChain); }} /></div>
+      <div><p className="mb-1.5 text-sm font-medium text-gray-700">To</p>
+        <ChainPicker chains={CHAINS.filter(c => c !== from)} value={to} onChange={c => setTo(c as EvmChain)} /></div>
+      <Field label="Amount to arrive (USDC)">
+        <input className={inputClass} type="number" min="0" value={amount} onChange={e => setAmount(e.target.value)} placeholder="0.00" disabled={busy} />
+      </Field>
+      <Field label="Wallet it arrives in" error={recipient && !isEvmAddress(recipient) && 'Enter a valid 0x wallet address'}>
+        <input className={`${inputClass} font-mono`} value={recipient} onChange={e => setTyped(e.target.value.trim())} spellCheck={false} disabled={busy} />
+      </Field>
+      {units > 0 && (
+        <div className="space-y-1.5 rounded-lg bg-gray-50 p-4 text-sm">
+          {quote.data ? <>
+            <p className="flex justify-between"><span className="text-gray-500">Circle’s fee, at most</span><span>{fee(quote.data.maxFee)}</span></p>
+            <p className="flex justify-between font-semibold"><span>Leaves your wallet</span><span>{fee(total)}</span></p>
+            <p className="text-xs text-gray-500">You also pay the network fee on {networkLabel(from)}. Nothing to pay on {networkLabel(to)}.</p>
+          </> : quote.isError
+            ? <p className="text-red-600">{quote.error.message} <button className="font-medium underline" onClick={() => quote.refetch()}>Retry</button></p>
+            : <p className="text-gray-500">Getting Circle’s fee…</p>}
         </div>
+      )}
+      <EvmWallet>
+        <Button className="w-full" busy={busy} disabled={!quote.data || !isEvmAddress(recipient)} onClick={submit}>
+          Bridge {minor > 0 && `${formatAmount(minor, 'USDC')} USDC`} <ArrowRight size={15} />
+        </Button>
+      </EvmWallet>
+      {step && <p className="text-center text-sm text-gray-600">{step}</p>}
+    </div>
+  );
+}
+
+function BridgeRow({ bridge: b, onMinted }: { bridge: Bridge; onMinted: (hash: string) => Promise<void> }) {
+  const { send } = useEvm();
+  const { run, busy } = useAction();
+  const [finishing, setFinishing] = useState(false);
+  const progress = useQuery({
+    queryKey: ['bridge-progress', b.id],
+    enabled: !b.mint_hash,
+    refetchInterval: 8_000,
+    queryFn: () => api<BridgeProgress>(`/api/data/bridge-status?id=${b.id}`),
+  }).data;
+  const minted = b.mint_hash ?? (progress?.state === 'complete' ? progress.hash : null);
+
+  return (
+    <div className="space-y-2 border-b border-gray-50 px-5 py-4 last:border-0">
+      <div className="flex items-center justify-between text-sm">
+        <span className="font-semibold text-gray-900">{formatAmount(b.amount, 'USDC')} USDC</span>
+        <span className="text-xs text-gray-400">{formatRelativeTime(b.created_at)}</span>
       </div>
-
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
-        {/* Bridge Form */}
-        <div className="bg-white rounded-xl border border-gray-200 p-6">
-          <h2 className="text-lg font-semibold text-gray-900 mb-5">Transfer Details</h2>
-
-          <div className="space-y-4">
-            {/* Source Chain */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Source Chain</label>
-              <select
-                value={sourceChain}
-                onChange={(e) => setSourceChain(e.target.value as SourceChain)}
-                className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 bg-white"
-                disabled={status === 'bridging'}
-              >
-                {SUPPORTED_SOURCE_CHAINS.map((chain) => (
-                  <option key={chain.value} value={chain.value}>
-                    {chain.label}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {/* Amount */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">Amount (USDC)</label>
-              <div className="relative">
-                <input
-                  type="text"
-                  inputMode="decimal"
-                  value={amount}
-                  onChange={(e) => setAmount(e.target.value.replace(/[^0-9.]/g, ''))}
-                  placeholder="0.00"
-                  className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm focus:ring-2 focus:ring-blue-500 focus:border-blue-500 pr-16"
-                  disabled={status === 'bridging'}
-                />
-                <span className="absolute right-3 top-1/2 -translate-y-1/2 text-sm font-medium text-gray-400">
-                  USDC
-                </span>
-              </div>
-            </div>
-
-            {/* Source Address */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Source Wallet Address
-                {selectedChain?.isSolana && (
-                  <span className="text-xs text-gray-400 ml-1">(Solana)</span>
-                )}
-              </label>
-              <input
-                type="text"
-                value={sourceAddress}
-                onChange={(e) => setSourceAddress(e.target.value)}
-                placeholder={selectedChain?.isSolana ? 'DGJ1oZtR7...' : '0x...'}
-                className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm font-mono focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                disabled={status === 'bridging'}
-              />
-              <p className="text-xs text-gray-400 mt-1">Circle dev-controlled wallet on source chain</p>
-            </div>
-
-            {/* Destination Address */}
-            <div>
-              <label className="block text-sm font-medium text-gray-700 mb-1">
-                Destination Wallet Address
-                <span className="text-xs text-gray-400 ml-1">(Arc Testnet)</span>
-              </label>
-              <input
-                type="text"
-                value={destinationAddress}
-                onChange={(e) => setDestinationAddress(e.target.value)}
-                placeholder="0x..."
-                className="w-full px-3 py-2.5 border border-gray-300 rounded-lg text-sm font-mono focus:ring-2 focus:ring-blue-500 focus:border-blue-500"
-                disabled={status === 'bridging'}
-              />
-              <p className="text-xs text-gray-400 mt-1">EVM address on Arc Testnet</p>
-            </div>
-
-            {/* Transfer visualization */}
-            <div className="flex items-center gap-3 py-3 px-4 bg-gray-50 rounded-lg">
-              <div className="flex-1 text-center">
-                <p className="text-xs text-gray-500 mb-0.5">From</p>
-                <p className="text-sm font-medium text-gray-900">{selectedChain?.label}</p>
-              </div>
-              <ArrowRight size={20} className="text-blue-500 shrink-0" />
-              <div className="flex-1 text-center">
-                <p className="text-xs text-gray-500 mb-0.5">To</p>
-                <p className="text-sm font-medium text-gray-900">Arc Testnet</p>
-              </div>
-            </div>
-
-            {/* Bridge button */}
-            <button
-              onClick={handleBridge}
-              disabled={!amount || !sourceAddress || !destinationAddress || status === 'bridging'}
-              className="w-full px-4 py-3 bg-blue-600 text-white text-sm font-medium rounded-lg hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2 transition-colors"
-            >
-              {status === 'bridging' ? (
-                <>
-                  <Loader2 size={16} className="animate-spin" />
-                  Bridging USDC...
-                </>
-              ) : (
-                <>
-                  <ArrowRight size={16} />
-                  Bridge {amount ? `${amount} USDC` : 'USDC'} to Arc Testnet
-                </>
-              )}
-            </button>
-          </div>
-        </div>
-
-        {/* Bridge Progress / Steps */}
-        <div className="bg-white rounded-xl border border-gray-200 p-6">
-          <h2 className="text-lg font-semibold text-gray-900 mb-5">Bridge Steps (CCTP)</h2>
-
-          {status === 'idle' ? (
-            <div className="text-center py-12">
-              <div className="w-12 h-12 rounded-full bg-gray-100 flex items-center justify-center mx-auto mb-3">
-                <ArrowRight size={20} className="text-gray-400" />
-              </div>
-              <p className="text-sm text-gray-500">Configure your transfer and click Bridge to begin</p>
-              <p className="text-xs text-gray-400 mt-2">
-                The CCTP process has 4 steps: Approve → Burn → Attestation → Mint
-              </p>
-            </div>
-          ) : (
-            <div className="space-y-4">
-              {steps.map((step, i) => (
-                <div
-                  key={step.name}
-                  className={`flex items-start gap-3 p-4 rounded-lg border ${
-                    step.state === 'success'
-                      ? 'bg-green-50 border-green-200'
-                      : step.state === 'error'
-                        ? 'bg-red-50 border-red-200'
-                        : 'bg-gray-50 border-gray-200'
-                  }`}
-                >
-                  {/* Step icon */}
-                  <div className="mt-0.5">
-                    {step.state === 'success' ? (
-                      <CheckCircle2 size={18} className="text-green-600" />
-                    ) : step.state === 'error' ? (
-                      <XCircle size={18} className="text-red-600" />
-                    ) : status === 'bridging' ? (
-                      <Loader2 size={18} className="text-blue-500 animate-spin" />
-                    ) : (
-                      <Clock size={18} className="text-gray-400" />
-                    )}
-                  </div>
-
-                  {/* Step details */}
-                  <div className="flex-1 min-w-0">
-                    <div className="flex items-center gap-2">
-                      <span className="text-xs font-medium text-gray-400">Step {i + 1}</span>
-                    </div>
-                    <p className="text-sm font-medium text-gray-900 mt-0.5">
-                      {BRIDGE_STEP_LABELS[step.name] || step.name}
-                    </p>
-                    {step.txHash && (
-                      <p className="text-xs font-mono text-gray-500 mt-1 truncate">{step.txHash}</p>
-                    )}
-                    {step.explorerUrl && (
-                      <a
-                        href={step.explorerUrl}
-                        target="_blank"
-                        rel="noopener noreferrer"
-                        className="inline-flex items-center gap-1 text-xs text-blue-600 hover:text-blue-800 mt-1"
-                      >
-                        View on Explorer <ExternalLink size={10} />
-                      </a>
-                    )}
-                  </div>
-                </div>
-              ))}
-
-              {/* Success message */}
-              {status === 'success' && (
-                <div className="bg-green-50 border border-green-200 rounded-lg p-4 text-center">
-                  <CheckCircle2 size={24} className="text-green-600 mx-auto mb-2" />
-                  <p className="text-sm font-medium text-green-800">Bridge transfer complete!</p>
-                  <p className="text-xs text-green-600 mt-1">
-                    {amount} USDC has been minted on Arc Testnet
-                  </p>
-                </div>
-              )}
-
-              {/* Error message */}
-              {status === 'error' && error && (
-                <div className="bg-red-50 border border-red-200 rounded-lg p-4">
-                  <div className="flex items-start gap-2">
-                    <XCircle size={16} className="text-red-600 mt-0.5 shrink-0" />
-                    <div>
-                      <p className="text-sm font-medium text-red-800">Bridge transfer failed</p>
-                      <p className="text-xs text-red-600 mt-1">{error}</p>
-                    </div>
-                  </div>
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Prerequisites */}
-          <div className="mt-6 pt-5 border-t border-gray-200">
-            <h3 className="text-sm font-medium text-gray-700 mb-3">Prerequisites</h3>
-            <ul className="space-y-2 text-xs text-gray-500">
-              <li className="flex items-start gap-2">
-                <span className="w-1.5 h-1.5 rounded-full bg-gray-300 mt-1.5 shrink-0" />
-                Circle Developer Console account with API key
-              </li>
-              <li className="flex items-start gap-2">
-                <span className="w-1.5 h-1.5 rounded-full bg-gray-300 mt-1.5 shrink-0" />
-                Dev-controlled wallets created via Circle Wallets SDK
-              </li>
-              <li className="flex items-start gap-2">
-                <span className="w-1.5 h-1.5 rounded-full bg-gray-300 mt-1.5 shrink-0" />
-                Testnet USDC from{' '}
-                <a href="https://faucet.circle.com" target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">
-                  Circle Faucet
-                </a>
-              </li>
-              <li className="flex items-start gap-2">
-                <span className="w-1.5 h-1.5 rounded-full bg-gray-300 mt-1.5 shrink-0" />
-                Native gas tokens from{' '}
-                <a href="https://console.circle.com/faucet" target="_blank" rel="noopener noreferrer" className="text-blue-600 hover:underline">
-                  Console Faucet
-                </a>
-              </li>
-              <li className="flex items-start gap-2">
-                <span className="w-1.5 h-1.5 rounded-full bg-gray-300 mt-1.5 shrink-0" />
-                <code className="bg-gray-100 px-1 rounded">CIRCLE_API_KEY</code> and{' '}
-                <code className="bg-gray-100 px-1 rounded">CIRCLE_ENTITY_SECRET</code> set in <code className="bg-gray-100 px-1 rounded">.env</code>
-              </li>
-            </ul>
-          </div>
-        </div>
+      <p className="text-xs text-gray-500">{networkLabel(b.from)} to {networkLabel(b.to)}, {truncateAddress(b.recipient)}</p>
+      <div className="flex flex-wrap items-center gap-3 text-xs font-medium">
+        {minted ? <span className="flex items-center gap-1 text-green-600"><Check size={13} /> Arrived</span>
+          : progress?.state === 'claimable' ? <button className="text-blue-600" onClick={() => setFinishing(true)}>Finish it from your wallet</button>
+          : <span className="flex items-center gap-1 text-amber-600"><Loader2 size={13} className="animate-spin" /> On its way</span>}
+        <a className="flex items-center gap-1 text-blue-600" href={explorerTxUrl(b.from, b.burn_hash)} target="_blank" rel="noopener noreferrer">Sent <ExternalLink size={11} /></a>
+        {minted && <a className="flex items-center gap-1 text-blue-600" href={explorerTxUrl(b.to, minted)} target="_blank" rel="noopener noreferrer">Received <ExternalLink size={11} /></a>}
       </div>
+      {finishing && !minted && progress?.state === 'claimable' && (
+        <div className="rounded-lg bg-gray-50 p-3">
+          <p className="mb-2 text-xs text-gray-600">Circle did not deliver this one. You can, for a network fee on {networkLabel(b.to)}. The USDC still goes to {truncateAddress(b.recipient)}.</p>
+          <EvmWallet>
+            <Button small busy={busy} onClick={() => run(async () => {
+              await onMinted(await send(b.to, MESSAGE_TRANSMITTER, encodeFunctionData({
+                abi: messageTransmitterAbi, functionName: 'receiveMessage', args: [progress.message as Hex, progress.attestation as Hex],
+              })));
+            }, 'Arrived')}>Finish transfer</Button>
+          </EvmWallet>
+        </div>
+      )}
     </div>
   );
 }

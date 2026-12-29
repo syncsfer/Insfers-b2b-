@@ -1,6 +1,7 @@
 'use client';
 
 import { useState } from 'react';
+import Link from 'next/link';
 import { useParams, useRouter } from 'next/navigation';
 import {
   ArrowLeft, Copy, ExternalLink, RotateCcw, Check, Bot, Wallet,
@@ -12,10 +13,13 @@ import { WalletChip } from '@/components/ui/wallet-chip';
 import { ChainBadge } from '@/components/ui/chain-badge';
 import { CoinBadge, Money } from '@/components/ui/coin-badge';
 import { Timeline } from '@/components/ui/timeline';
+import { Button, useAction } from '@/components/ui/form';
+import { Paid } from '@/components/ui/paid';
 import { Modal } from '@/components/ui/modal';
 import { useToast } from '@/components/ui/toast';
 import { formatDate, formatRelativeTime, truncateAddress } from '@/lib/utils';
 import { formatAmount } from '@/lib/currencies';
+import { same, useCustomers } from '@/lib/customers';
 import { usePayments } from '@/lib/records';
 import { explorerTxUrl, networkLabel } from '@/lib/settlement';
 import { mockTimeline, mockAgents, mockReceipts } from '@/lib/mock-data';
@@ -56,7 +60,6 @@ function PaymentDetail({ payment, real }: { payment: PaymentIntent; real: boolea
   const [activeTab, setActiveTab] = useState<'details' | 'customer'>('details');
   const [sendReceiptOpen, setSendReceiptOpen] = useState(false);
   const [receiptEmail, setReceiptEmail] = useState('');
-  const [sending, setSending] = useState(false);
 
   const receipt = mockReceipts.find(r => r.payment_intent_id === payment.id);
   const receiptStatus: ReceiptStatus = receipt?.status ?? 'not_sent';
@@ -69,13 +72,15 @@ function PaymentDetail({ payment, real }: { payment: PaymentIntent; real: boolea
     setSendReceiptOpen(true);
   };
 
+  /** There is no mail service yet, so the merchant sends it from their own email app. */
   const handleSendReceipt = () => {
-    setSending(true);
-    setTimeout(() => {
-      setSending(false);
-      setSendReceiptOpen(false);
-      toast(`Receipt sent to ${receiptEmail}`);
-    }, 1200);
+    const body = [
+      `Thank you for your payment of ${formatAmount(payment.amount, payment.currency)} ${payment.currency}.`, '',
+      `Payment: ${payment.id}`, `Date: ${new Date(payment.created_at).toLocaleString()}`, `Network: ${networkLabel(payment.chain)}`,
+      ...(payment.tx_hash ? [`Transaction: ${explorerTxUrl(payment.chain, payment.tx_hash)}`] : []),
+    ].join('\n');
+    window.location.href = `mailto:${encodeURIComponent(receiptEmail)}?subject=${encodeURIComponent('Receipt for your payment')}&body=${encodeURIComponent(body)}`;
+    setSendReceiptOpen(false);
   };
 
   const copyToClipboard = (text: string, label: string) => {
@@ -121,7 +126,7 @@ function PaymentDetail({ payment, real }: { payment: PaymentIntent; real: boolea
           )}
         </div>
         <div className="flex items-center gap-2">
-          {payment.status === 'succeeded' && !real && (
+          {payment.status === 'succeeded' && (
             <button
               onClick={() => router.push(`/dashboard/refunds?payment=${payment.id}`)}
               className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50"
@@ -149,7 +154,7 @@ function PaymentDetail({ payment, real }: { payment: PaymentIntent; real: boolea
         timestamp={payment.status === 'succeeded' ? payment.confirmed_at ?? undefined : payment.created_at}
         className="mb-6"
         onAction={
-          payment.status === 'succeeded' && !real
+          payment.status === 'succeeded'
             ? () => router.push(`/dashboard/refunds?payment=${payment.id}`)
             : payment.status === 'failed' && payment.tx_hash
               ? () => window.open(explorerTxUrl(payment.chain, payment.tx_hash!), '_blank')
@@ -166,9 +171,9 @@ function PaymentDetail({ payment, real }: { payment: PaymentIntent; real: boolea
             <div className="bg-white border border-gray-200 rounded-xl p-5">
               <div className="flex items-center justify-between mb-3">
                 <h3 className="text-sm font-semibold text-gray-900">Email Receipt</h3>
-                <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${receiptMeta.className}`}>
+                {receipt && <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[11px] font-semibold border ${receiptMeta.className}`}>
                   <receiptMeta.icon size={10} /> {receiptMeta.label}
-                </span>
+                </span>}
               </div>
 
               {receipt ? (
@@ -204,9 +209,7 @@ function PaymentDetail({ payment, real }: { payment: PaymentIntent; real: boolea
                 </div>
               ) : (
                 <p className="text-xs text-gray-500">
-                  {payment.customer_email
-                    ? 'No receipt has been sent for this payment yet.'
-                    : 'No email on file for this customer. Add one to send a receipt.'}
+                  Opens a ready-to-send receipt in your email app.
                 </p>
               )}
 
@@ -384,43 +387,7 @@ function PaymentDetail({ payment, real }: { payment: PaymentIntent; real: boolea
               </div>
             )}
 
-            {activeTab === 'customer' && (
-              <div className="space-y-4">
-                <div className="flex items-center justify-between py-2 border-b border-gray-100">
-                  <span className="text-sm text-gray-500">Customer ID</span>
-                  <a href={`/dashboard/customers/${payment.customer_id}`} className="text-sm text-blue-600 font-medium hover:text-blue-700">
-                    {payment.customer_id}
-                  </a>
-                </div>
-                <div className="flex items-center justify-between py-2 border-b border-gray-100">
-                  <span className="text-sm text-gray-500">Wallet</span>
-                  <WalletChip address={payment.from_address} chain={payment.chain} />
-                </div>
-                <div className="flex items-center justify-between py-2 border-b border-gray-100">
-                  <span className="text-sm text-gray-500">Email</span>
-                  <span className="text-sm text-gray-900">{payment.customer_email || '-'}</span>
-                </div>
-                <div className="flex items-center justify-between py-2 border-b border-gray-100">
-                  <span className="text-sm text-gray-500">Lifetime Value</span>
-                  <span className="text-sm font-medium text-gray-900">$1,250.00</span>
-                </div>
-                <div className="flex items-center justify-between py-2 border-b border-gray-100">
-                  <span className="text-sm text-gray-500">Payment Count</span>
-                  <span className="text-sm text-gray-900">12 successful payments</span>
-                </div>
-                <div className="pt-4 flex gap-3">
-                  <a
-                    href={`/dashboard/customers/${payment.customer_id}`}
-                    className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-gray-700 border border-gray-200 rounded-lg hover:bg-gray-50"
-                  >
-                    View customer profile
-                  </a>
-                  <button className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-red-600 border border-red-200 rounded-lg hover:bg-red-50">
-                    Block wallet
-                  </button>
-                </div>
-              </div>
-            )}
+            {activeTab === 'customer' && <PayerDetails payment={payment} />}
           </div>
         </div>
       </div>
@@ -440,10 +407,10 @@ function PaymentDetail({ payment, real }: { payment: PaymentIntent; real: boolea
             </button>
             <button
               onClick={handleSendReceipt}
-              disabled={!emailValid || sending}
+              disabled={!emailValid}
               className="inline-flex items-center gap-2 px-4 py-2 text-sm font-medium text-white bg-blue-600 rounded-lg hover:bg-blue-700 disabled:opacity-50"
             >
-              <Send size={14} /> {sending ? 'Sending...' : 'Send receipt'}
+              <Send size={14} /> Open in email app
             </button>
           </div>
         }
@@ -491,6 +458,37 @@ function PaymentDetail({ payment, real }: { payment: PaymentIntent; real: boolea
           )}
         </div>
       </Modal>
+    </div>
+  );
+}
+
+function PayerDetails({ payment }: { payment: PaymentIntent }) {
+  const { items, annotate } = useCustomers();
+  const { run, busy } = useAction();
+  const customer = items.find(c => c.wallets.includes(same(payment.from_address)));
+  const count = customer?.payments.length ?? 0;
+  const rows: [string, React.ReactNode][] = [
+    ['Email', payment.customer_email ?? customer?.email ?? '-'],
+    ['Wallet', <WalletChip key="wallet" address={payment.from_address} chain={payment.chain} />],
+    ['Paid in total', customer ? <Paid key="paid" paid={customer.paid} /> : '-'],
+    ['Payments', count],
+  ];
+  return (
+    <div>
+      {rows.map(([label, value]) => (
+        <div key={label} className="flex items-center justify-between border-b border-gray-100 py-3 text-sm">
+          <span className="text-gray-500">{label}</span><span className="text-gray-900">{value}</span>
+        </div>
+      ))}
+      {customer && (
+        <div className="flex items-center gap-3 pt-4">
+          <Link href={`/dashboard/customers/${encodeURIComponent(customer.key)}`} className="rounded-lg border border-gray-200 px-4 py-2 text-sm font-medium text-gray-700 hover:bg-gray-50">View customer</Link>
+          <Button tone={customer.blocked ? 'plain' : 'danger'} busy={busy}
+            onClick={() => run(() => annotate(customer, { blocked: !customer.blocked }), customer.blocked ? 'Customer unblocked' : 'Customer blocked')}>
+            {customer.blocked ? 'Unblock customer' : 'Block customer'}
+          </Button>
+        </div>
+      )}
     </div>
   );
 }

@@ -111,7 +111,7 @@ function getRefundStatusInfo(status: string, method?: string): StatusInfo {
       return {
         icon: Timer,
         headline: 'Waiting for customer to claim',
-        description: 'A claimable refund has been deposited into the refund contract. The customer needs to claim it using their secret link.',
+        description: 'The customer has a private link to say where the refund should go. The money stays in your wallet until you sign.',
         nextStep: 'Ensure the customer received the claim link. The refund will expire if not claimed within the time window.',
         actionLabel: 'Copy claim link',
         accent: 'purple',
@@ -119,9 +119,9 @@ function getRefundStatusInfo(status: string, method?: string): StatusInfo {
     case 'created':
       return {
         icon: Clock,
-        headline: 'Refund created',
-        description: 'The refund has been initiated but the on-chain transaction has not been submitted yet.',
-        nextStep: 'The refund will be processed shortly.',
+        headline: 'Ready for your signature',
+        description: 'The refund is saved and has an address to go to. It is sent when you sign it with your wallet.',
+        nextStep: 'Choose Sign and send.',
         accent: 'blue',
       };
     case 'failed':
@@ -137,7 +137,7 @@ function getRefundStatusInfo(status: string, method?: string): StatusInfo {
       return {
         icon: Ban,
         headline: 'Refund expired',
-        description: 'The claimable refund was not claimed within the allowed time window. Funds have been returned to the merchant.',
+        description: 'The claimable refund was not claimed within the allowed time window. Nothing left your wallet.',
         nextStep: 'Create a new refund if the customer still needs to be refunded.',
         accent: 'gray',
       };

@@ -1,21 +1,22 @@
 'use client';
 
 import { useState, useMemo } from 'react';
+import { useRouter } from 'next/navigation';
 import {
   Package, Plus, Search, Pencil, TrendingUp, TrendingDown, Minus,
-  FileText, Tag, Layers, Boxes, Wrench, MoreHorizontal, Check,
+  FileText, Tag, Layers, Boxes, Wrench, MoreHorizontal, Check, Eye, EyeOff, Trash2,
 } from 'lucide-react';
 import { CoinBadge, Money } from '@/components/ui/coin-badge';
 import { CategoryBadge, CATEGORY_ACCENTS } from '@/components/ui/category-badge';
 import { DataTable, type Column } from '@/components/ui/data-table';
 import { Modal } from '@/components/ui/modal';
-import { useToast } from '@/components/ui/toast';
+import { useAction } from '@/components/ui/form';
 import { formatUSDC, formatRelativeTime } from '@/lib/utils';
 import { STABLECOIN_LIST, getCoin, formatAmount, toUsdCents } from '@/lib/currencies';
 import { useCurrencySettings } from '@/lib/currency-settings';
 import { mockCatalogItems, mockCatalogCategories } from '@/lib/mock-data';
-import { useCollection, newId } from '@/lib/use-collection';
-import type { CatalogItem, CatalogCategory, Currency, CategoryAccent } from '@/types';
+import { useInvoices, useRecords } from '@/lib/records';
+import type { CatalogItem, Invoice, CatalogCategory, Currency, CategoryAccent } from '@/types';
 
 const field =
   'w-full rounded-lg border border-gray-200 bg-white px-3 py-2.5 text-sm text-gray-900 placeholder:text-gray-400 transition-shadow focus:border-blue-500 focus:outline-none focus:ring-4 focus:ring-blue-500/10';
@@ -40,8 +41,31 @@ function Trend({ value }: { value: number }) {
   );
 }
 
+/** Adds what each item has sold, counted from invoices customers have paid. */
+function withSales(items: CatalogItem[], invoices: Invoice[]): CatalogItem[] {
+  const paid = invoices.filter(i => i.status === 'paid' && i.paid_at);
+  const now = Date.now();
+  return items.map(item => {
+    let units = 0, revenue = 0, recent = 0, before = 0, last: string | null = null;
+    for (const invoice of paid) {
+      for (const line of invoice.items) {
+        if (line.catalog_id !== item.id || invoice.currency !== item.currency) continue;
+        units += line.quantity;
+        revenue += line.amount;
+        const days = (now - new Date(invoice.paid_at!).getTime()) / 86_400_000;
+        if (days <= 30) recent += line.quantity; else if (days <= 60) before += line.quantity;
+        if (!last || invoice.paid_at! > last) last = invoice.paid_at;
+      }
+    }
+    return {
+      ...item, units_sold: units, revenue, last_sold_at: last,
+      trend_30d: before ? Math.round((recent - before) / before * 100) : 0,
+    };
+  });
+}
+
 export default function CatalogPage() {
-  const { toast } = useToast();
+  const router = useRouter();
   const [activeTab, setActiveTab] = useState<'items' | 'categories' | 'performance'>('items');
   const [search, setSearch] = useState('');
   const [categoryFilter, setCategoryFilter] = useState<string>('all');
@@ -66,8 +90,12 @@ export default function CatalogPage() {
   const [cAccent, setCAccent] = useState<CategoryAccent>('blue');
 
   // Live collections so newly created records actually appear in the lists.
-  const { items, add: addItem, update: updateItem } = useCollection<CatalogItem>('catalog-items', mockCatalogItems);
-  const { items: categories, add: addCategory } = useCollection<CatalogCategory>('catalog-categories', mockCatalogCategories);
+  const { items: saved, real, loading, error, add: addItem, update: updateItem } = useRecords<CatalogItem>('catalog-items', mockCatalogItems);
+  const { items: categories, add: addCategory, remove: removeCategory } = useRecords<CatalogCategory>('catalog-categories', mockCatalogCategories);
+  const { items: invoices } = useInvoices();
+  // Sales come from paid invoices. Sample items carry made-up figures instead.
+  const items = useMemo(() => (real ? withSales(saved, invoices) : saved), [real, saved, invoices]);
+  const { run, busy } = useAction();
 
   const categoryById = useMemo(
     () => new Map(categories.map(c => [c.id, c])),
@@ -187,7 +215,8 @@ export default function CatalogPage() {
       render: (i) => (
         <div className="flex justify-end gap-1">
           <button
-            onClick={(e) => { e.stopPropagation(); toast(`"${i.name}" added to a new invoice`); }}
+            onClick={(e) => { e.stopPropagation(); router.push(`/dashboard/invoices?item=${i.id}`); }}
+            disabled={!i.active}
             title="Create invoice with this item"
             className="rounded-md p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
           >
@@ -199,6 +228,13 @@ export default function CatalogPage() {
             className="rounded-md p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
           >
             <Pencil size={14} />
+          </button>
+          <button
+            onClick={(e) => { e.stopPropagation(); run(() => updateItem(i.id, { active: !i.active }), i.active ? 'Item hidden from new invoices' : 'Item available again'); }}
+            title={i.active ? 'Stop offering this item' : 'Offer this item again'}
+            className="rounded-md p-1.5 text-gray-400 hover:bg-gray-100 hover:text-gray-700"
+          >
+            {i.active ? <EyeOff size={14} /> : <Eye size={14} />}
           </button>
         </div>
       ),
@@ -304,7 +340,7 @@ export default function CatalogPage() {
               columns={itemColumns}
               data={filtered}
               keyExtractor={i => i.id}
-              emptyMessage="No items match your filters"
+              emptyMessage={error ?? (loading ? 'Loading…' : items.length ? 'No items match your filters' : 'Your catalog is empty')}
               emptyAction={
                 <button onClick={openNew} className="text-sm font-medium text-blue-600 hover:text-blue-700">
                   Add your first catalog item
@@ -338,6 +374,15 @@ export default function CatalogPage() {
                     >
                       <MoreHorizontal size={15} />
                     </button>
+                    {itemCount === 0 && (
+                      <button
+                        onClick={() => run(() => removeCategory(category.id), `Category "${category.name}" removed`)}
+                        className="shrink-0 rounded-md p-1.5 text-gray-400 hover:bg-gray-100 hover:text-red-600"
+                        title="Remove this empty category"
+                      >
+                        <Trash2 size={14} />
+                      </button>
+                    )}
                   </div>
 
                   <div className="mt-4 grid grid-cols-3 gap-3 border-t border-gray-100 pt-3">
@@ -443,38 +488,18 @@ export default function CatalogPage() {
               Cancel
             </button>
             <button
-              onClick={() => {
-                const price = Math.round(parseFloat(fPrice || '0') * getCoin(fCurrency).minorUnits);
-                if (editing) {
-                  updateItem(editing.id, {
-                    name: fName, description: fDesc, sku: fSku, type: fType,
-                    category_id: fCategory, price, currency: fCurrency, unit: fUnit,
-                  });
-                  toast(`"${fName}" updated`);
-                } else {
-                  addItem({
-                    id: newId('item'),
-                    name: fName,
-                    description: fDesc,
-                    sku: fSku || fName.slice(0, 6).toUpperCase().replace(/\s/g, ''),
-                    type: fType,
-                    category_id: fCategory,
-                    price,
-                    currency: fCurrency,
-                    unit: fUnit,
-                    active: true,
-                    // A brand-new item has no sales history yet.
-                    units_sold: 0,
-                    revenue: 0,
-                    trend_30d: 0,
-                    last_sold_at: null,
-                    created_at: new Date().toISOString(),
-                  });
-                  toast(`"${fName}" added to catalog`);
-                }
-                setItemModalOpen(false);
+              onClick={async () => {
+                const item = {
+                  name: fName, description: fDesc, type: fType, category_id: fCategory, currency: fCurrency, unit: fUnit,
+                  sku: fSku || fName.slice(0, 6).toUpperCase().replace(/\s/g, ''),
+                  price: Math.round(parseFloat(fPrice) * getCoin(fCurrency).minorUnits),
+                };
+                const saved = await run(() => (editing ? updateItem(editing.id, item) : addItem({
+                  ...item, active: true, units_sold: 0, revenue: 0, trend_30d: 0, last_sold_at: null,
+                })), editing ? `"${fName}" updated` : `"${fName}" added to catalog`);
+                if (saved) setItemModalOpen(false);
               }}
-              disabled={!fName || !fPrice}
+              disabled={busy || !fName.trim() || !(parseFloat(fPrice) > 0)}
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
             >
               {editing ? 'Save changes' : 'Add to catalog'}
@@ -623,23 +648,17 @@ export default function CatalogPage() {
               Cancel
             </button>
             <button
-              onClick={() => {
-                const id = newId('cat');
-                addCategory({
-                  id,
-                  name: cName,
-                  description: cDesc || 'No description yet',
-                  accent: cAccent,
-                  created_at: new Date().toISOString(),
-                });
-                toast(`Category "${cName}" created`);
+              onClick={async () => {
+                let id = '';
+                const saved = await run(async () => { id = await addCategory({ name: cName, description: cDesc, accent: cAccent }); }, `Category "${cName}" created`);
+                if (!saved) return;
                 setCategoryModalOpen(false);
                 setCName(''); setCDesc(''); setCAccent('blue');
                 // Show it straight away rather than leaving the user hunting.
                 setCategoryFilter(id);
                 setActiveTab('categories');
               }}
-              disabled={!cName}
+              disabled={busy || !cName.trim()}
               className="rounded-lg bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50"
             >
               Create category

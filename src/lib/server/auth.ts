@@ -2,6 +2,7 @@ import 'server-only';
 import { createHash, randomBytes, scrypt, timingSafeEqual } from 'node:crypto';
 import { cookies } from 'next/headers';
 import { hasDatabase, query } from './db';
+import type { PayoutAddresses } from '@/types';
 
 const COOKIE = 'cp_session';
 const DAYS = 30;
@@ -10,6 +11,8 @@ export interface Account {
   id: string;
   email: string;
   businessName: string;
+  /** Wallets the merchant chose to be paid into, once they have. */
+  payout: PayoutAddresses | null;
 }
 
 export const newServerId = (prefix: string) => `${prefix}_${randomBytes(12).toString('hex')}`;
@@ -31,7 +34,7 @@ export async function checkPassword(password: string, stored: string | undefined
 }
 
 // Only the hash is stored, so a leaked table cannot be used to sign in.
-const digest = (token: string) => createHash('sha256').update(token).digest('hex');
+export const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 
 export async function startSession(userId: string) {
   const token = randomBytes(32).toString('base64url');
@@ -56,10 +59,10 @@ export async function currentAccount(): Promise<Account | null> {
   // Read first, so pages asking this are never prerendered as signed out.
   const token = (await cookies()).get(COOKIE)?.value;
   if (!hasDatabase() || !token) return null;
-  const [row] = await query<{ id: string; email: string; business_name: string }>(
-    `select u.id, u.email, u.business_name from sessions s join users u on u.id = s.user_id
+  const [row] = await query<{ id: string; email: string; business_name: string; payout: PayoutAddresses | null }>(
+    `select u.id, u.email, u.business_name, u.payout from sessions s join users u on u.id = s.user_id
      where s.token_hash = $1 and s.expires_at > now()`, [digest(token)]);
-  return row ? { id: row.id, email: row.email, businessName: row.business_name } : null;
+  return row ? { id: row.id, email: row.email, businessName: row.business_name, payout: row.payout } : null;
 }
 
 /** Counts this attempt and says whether the caller is over the limit. */

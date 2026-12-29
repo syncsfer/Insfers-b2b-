@@ -1,6 +1,6 @@
 import { redirect } from 'next/navigation';
 import { Sidebar } from '@/components/layout/sidebar';
-import { SampleDataNotice } from '@/components/layout/sample-data-notice';
+import { SolanaProviders } from '@/components/solana-providers';
 import { SetupBanner } from '@/components/layout/setup-banner';
 import { AccountProvider } from '@/lib/account';
 import { currentAccount } from '@/lib/server/auth';
@@ -17,8 +17,7 @@ export default async function DashboardLayout({ children }: { children: React.Re
         <main className="ml-[240px] min-h-screen">
           <div className="max-w-[1400px] mx-auto px-8 py-6">
             <SetupBanner />
-            <SampleDataNotice />
-            {children}
+            <SolanaProviders>{children}</SolanaProviders>
           </div>
         </main>
       </div>

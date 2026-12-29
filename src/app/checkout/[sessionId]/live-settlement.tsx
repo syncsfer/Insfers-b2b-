@@ -1,6 +1,8 @@
 'use client';
 
 import { useEffect } from 'react';
+import { useQuery } from '@tanstack/react-query';
+import { api } from '@/lib/api';
 import { AlertTriangle, Check, Copy, ExternalLink, Loader2, X, Wallet } from 'lucide-react';
 import { ChainBadge } from '@/components/ui/chain-badge';
 import { formatAmount, getCoin } from '@/lib/currencies';
@@ -57,6 +59,17 @@ function LiveFlow({ session, chain, onLockChange, onPayAgain, settlement }: Live
   useEffect(() => { onLockChange(locked); }, [locked, onLockChange]);
 
   const step = phase === 'settled' ? 2 : phase === 'disconnected' || phase === 'connecting' ? 0 : 1;
+  const blocked = useBlocked(session, settlement.address);
+  if (blocked && !locked) {
+    return (
+      <div className="py-8 text-center">
+        <AlertTriangle size={28} className="mx-auto mb-3 text-amber-500" />
+        <h3 className="text-base font-semibold text-gray-900">{session.merchantName} isn’t accepting payments from this wallet</h3>
+        <p className="mt-1.5 text-sm text-gray-500">Contact them if you think this is a mistake. Nothing has been sent.</p>
+        <button onClick={settlement.disconnect} className="mt-4 text-sm font-medium text-blue-600 hover:underline">Use a different wallet</button>
+      </div>
+    );
+  }
   return (
     <>
       <StepIndicator currentStep={step} steps={['Connect', 'Pay']} />
@@ -84,8 +97,18 @@ function LiveFlow({ session, chain, onLockChange, onPayAgain, settlement }: Live
   );
 }
 
+/** Whether the merchant has turned this wallet away. An unanswered check lets the payment go on. */
+function useBlocked(session: CheckoutSession, wallet: string | undefined) {
+  return useQuery({
+    queryKey: ['blocked', session.entityId, wallet],
+    enabled: session.stored && !!wallet,
+    queryFn: async () =>
+      (await api<{ blocked: boolean }>(`/api/public/blocked?item=${session.entityId}&wallet=${wallet}`)).blocked,
+  }).data ?? false;
+}
+
 /** Test-token and gas faucets, shown where the payer finds out they are short. */
-function Faucets({ chain }: { chain: Chain }) {
+export function Faucets({ chain }: { chain: Chain }) {
   if (!IS_TESTNET) return null;
   return (
     <div className="mb-5 rounded-lg border border-gray-200 bg-gray-50 p-3 text-left">
@@ -107,9 +130,11 @@ function Faucets({ chain }: { chain: Chain }) {
  * Every figure here comes from the chain: the balance is read from the token,
  * the hash is the real one, and failures say what is known about the funds.
  */
-function LiveSettlement({
-  settlement, amountMinor, currency, chain, merchantName,
+export function LiveSettlement({
+  settlement, amountMinor, currency, chain, merchantName, sending = false,
 }: {
+  /** The merchant sending money out, rather than a customer paying. */
+  sending?: boolean;
   settlement: Settlement;
   amountMinor: number;
   currency: Currency;
@@ -132,7 +157,7 @@ function LiveSettlement({
       <div className="text-center">
         <h3 className="text-lg font-semibold text-gray-900 mb-1">Connect your wallet</h3>
         <p className="text-sm text-gray-500 mb-6">
-          Pay {money(amountMinor)} on {chainLabel}
+          {sending ? 'Send' : 'Pay'} {money(amountMinor)} on {chainLabel}
         </p>
         {settlement.connectors.length === 0 ? (
           <div className="rounded-lg border border-amber-200 bg-amber-50 p-4 text-left">
@@ -178,7 +203,7 @@ function LiveSettlement({
         <AlertTriangle size={32} className="mx-auto text-amber-500 mb-4" />
         <h3 className="text-lg font-semibold text-gray-900 mb-1">Wrong network</h3>
         <p className="text-sm text-gray-500 mb-4">
-          This payment settles on {chainLabel}. Switch your wallet to continue.
+          This {sending ? 'transfer' : 'payment'} settles on {chainLabel}. Switch your wallet to continue.
         </p>
         <div className="flex items-center justify-center mb-6">
           <ChainBadge chain={chain} />
@@ -258,7 +283,7 @@ function LiveSettlement({
   if (phase === 'ready' || phase === 'signing') {
     return (
       <div className="py-4">
-        <h3 className="text-lg font-semibold text-gray-900 mb-4 text-center">Confirm payment</h3>
+        <h3 className="text-lg font-semibold text-gray-900 mb-4 text-center">Confirm {sending ? 'transfer' : 'payment'}</h3>
         <div className="bg-gray-50 rounded-lg p-4 space-y-2 mb-5 text-sm">
           <div className="flex justify-between gap-2"><span className="text-gray-500">Amount</span><span className="font-medium tabular-nums">{money(amountMinor)}</span></div>
           <div className="flex justify-between gap-2"><span className="text-gray-500">To</span><span className="font-medium">{merchantName}</span></div>
@@ -266,7 +291,7 @@ function LiveSettlement({
           <div className="flex justify-between gap-2"><span className="text-gray-500">Your balance</span><span className="tabular-nums">{settlement.balanceMinor !== null ? money(settlement.balanceMinor) : '—'}</span></div>
         </div>
         <p className="text-[11px] text-gray-400 mb-4 text-center">
-          One signature sends {coin.symbol} straight to the merchant. You still pay network gas.
+          One signature sends {coin.symbol} straight to {sending ? 'them' : 'the merchant'}. You still pay network gas.
         </p>
         <button
           onClick={settlement.pay}
@@ -274,7 +299,7 @@ function LiveSettlement({
           className="w-full px-6 py-3 bg-green-600 text-white text-sm font-semibold rounded-lg hover:bg-green-700 disabled:opacity-60 inline-flex items-center justify-center gap-2"
         >
           {phase === 'signing' && <Loader2 size={15} className="animate-spin" />}
-          {phase === 'signing' ? 'Confirm in your wallet…' : `Pay ${money(amountMinor)}`}
+          {phase === 'signing' ? 'Confirm in your wallet…' : `${sending ? 'Send' : 'Pay'} ${money(amountMinor)}`}
         </button>
       </div>
     );
@@ -304,7 +329,7 @@ function LiveSettlement({
         <div className="w-14 h-14 rounded-full bg-green-100 flex items-center justify-center mx-auto mb-4">
           <Check size={28} className="text-green-600" />
         </div>
-        <h3 className="text-lg font-semibold text-gray-900 mb-1">Payment settled</h3>
+        <h3 className="text-lg font-semibold text-gray-900 mb-1">{sending ? 'Transfer complete' : 'Payment settled'}</h3>
         <p className="text-2xl font-bold text-gray-900 mb-3">{money(amountMinor)}</p>
         <p className="text-sm text-gray-500 mb-1">to {merchantName}</p>
         {settlement.txHash && (
@@ -344,7 +369,7 @@ function LiveSettlement({
           : <X size={28} className="text-red-600" />}
       </div>
       <h3 className="text-lg font-semibold text-gray-900 mb-1">
-        {settlement.uncertain ? 'Payment not confirmed yet' : 'Payment not completed'}
+        {sending ? 'Transfer' : 'Payment'} {settlement.uncertain ? 'not confirmed yet' : 'not completed'}
       </h3>
       <p className="text-sm text-gray-500 mb-6 break-words px-2">
         {settlement.error ?? 'The transfer did not go through.'}

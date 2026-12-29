@@ -78,6 +78,79 @@ const SCHEMA = `
   );
   create index if not exists payments_user on payments (user_id, status, created_at desc);
   create index if not exists payments_entity on payments (entity_id, status);
+  -- Simple things a merchant owns, one shape per kind. See collections.ts.
+  create table if not exists records (
+    id text primary key,
+    user_id text not null references users(id) on delete cascade,
+    kind text not null,
+    data jsonb not null,
+    created_at timestamptz not null default now()
+  );
+  create index if not exists records_user on records (user_id, kind, created_at desc);
+  -- Money going out: sends, refunds and marketplace payouts. The merchant signs
+  -- each one, and it is only 'completed' once the chain shows it.
+  create table if not exists transfers (
+    id text primary key,
+    user_id text not null references users(id) on delete cascade,
+    kind text not null check (kind in ('send', 'refund', 'payout')),
+    ref text,
+    chain text not null,
+    currency text not null,
+    amount bigint not null,
+    to_address text,
+    label text,
+    memo text,
+    status text not null check (status in ('ready', 'submitted', 'completed', 'canceled')),
+    hash text,
+    from_address text,
+    details jsonb not null default '{}',
+    created_at timestamptz not null default now(),
+    confirmed_at timestamptz,
+    checked_at timestamptz not null default now()
+  );
+  create index if not exists transfers_user on transfers (user_id, created_at desc);
+  create index if not exists transfers_ref on transfers (ref);
+  create table if not exists holds (
+    id text primary key,
+    user_id text not null references users(id) on delete cascade,
+    chain text not null,
+    currency text not null,
+    amount bigint not null,
+    merchant_address text not null,
+    duration integer not null,
+    customer_email text,
+    memo text,
+    payer text,
+    expires_at timestamptz,
+    captured bigint not null default 0,
+    released bigint not null default 0,
+    canceled boolean not null default false,
+    checked_at timestamptz not null default 'epoch',
+    created_at timestamptz not null default now()
+  );
+  create index if not exists holds_user on holds (user_id, created_at desc);
+  -- Only the hash of an agent's key is kept.
+  create table if not exists agent_keys (
+    token_hash text primary key,
+    agent_id text not null references records(id) on delete cascade,
+    user_id text not null references users(id) on delete cascade
+  );
+  create table if not exists agent_activity (
+    id text primary key,
+    user_id text not null references users(id) on delete cascade,
+    agent_id text not null,
+    action text not null,
+    summary text not null,
+    ok boolean not null,
+    amount bigint,
+    currency text,
+    ref text,
+    created_at timestamptz not null default now()
+  );
+  create index if not exists agent_activity_user on agent_activity (user_id, created_at desc);
+  alter table users add column if not exists payout jsonb;
+  -- The subscription or agent that created it, when a person did not.
+  alter table invoices add column if not exists source text;
 `;
 
 // Kept on globalThis so dev reloads do not leak a pool each time.

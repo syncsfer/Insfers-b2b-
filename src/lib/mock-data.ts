@@ -786,7 +786,7 @@ function buildActionItems(): ActionItem[] {
       description: `Customer ${c.id} flagged as high risk with ${c.payment_count} payments and $${(c.lifetime_value / 100).toFixed(2)} lifetime value. Review activity.`,
       entity_id: c.id,
       entity_type: 'customer',
-      href: `/dashboard/customers/${c.id}`,
+      href: `/dashboard/customers/${c.wallet_address}`,
       amount: c.lifetime_value,
       created_at: c.last_payment_at,
       resolved: false,
@@ -802,7 +802,7 @@ function buildActionItems(): ActionItem[] {
       description: `Customer ${c.id} has ${c.payment_count} payments but no email on file. Consider requesting identity verification.`,
       entity_id: c.id,
       entity_type: 'customer',
-      href: `/dashboard/customers/${c.id}`,
+      href: `/dashboard/customers/${c.wallet_address}`,
       created_at: c.last_payment_at,
       resolved: false,
     });

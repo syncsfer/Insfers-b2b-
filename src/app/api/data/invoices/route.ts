@@ -1,10 +1,14 @@
 import { NextResponse } from 'next/server';
 import { isEmail, problem, readJson, withAccount } from '@/lib/server/http';
 import { createInvoice, listInvoices } from '@/lib/server/records';
+import { billDue } from '@/lib/server/subscriptions';
 import { payableChains } from '@/lib/settlement';
 import { isAmount, isCurrency, readItems, readPayout, text } from '@/lib/server/validate';
 
-export const GET = () => withAccount(async a => NextResponse.json({ data: await listInvoices(a.id) }));
+export const GET = () => withAccount(async account => {
+  await billDue(account.id);
+  return NextResponse.json({ data: await listInvoices(account.id) });
+});
 
 export const POST = (request: Request) => withAccount(async account => {
   const body = await readJson(request);

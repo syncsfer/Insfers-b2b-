@@ -2,7 +2,7 @@
 
 import { useState, useMemo } from 'react';
 import { useRouter } from 'next/navigation';
-import { Search, Filter, MoreHorizontal, Copy, ExternalLink, Download, Link as LinkIcon, Bot, Wallet, Mail, AlertTriangle } from 'lucide-react';
+import { Search, Filter, MoreHorizontal, Copy, ExternalLink, Link as LinkIcon, Bot, Wallet, Mail, AlertTriangle } from 'lucide-react';
 import { StatusPill } from '@/components/ui/status-pill';
 import { getStatusSummary } from '@/components/ui/status-explainer';
 import { WalletChip } from '@/components/ui/wallet-chip';
@@ -27,7 +27,7 @@ const tabs: { label: string; value: PaymentStatus | 'all' }[] = [
 export default function PaymentsPage() {
   const router = useRouter();
   const { toast } = useToast();
-  const { items: payments, real, loading, error } = usePayments();
+  const { items: payments, loading, error } = usePayments();
   const [activeTab, setActiveTab] = useState<PaymentStatus | 'all'>('all');
   const [search, setSearch] = useState('');
   const [openMenu, setOpenMenu] = useState<string | null>(null);
@@ -209,7 +209,7 @@ export default function PaymentsPage() {
               >
                 View details
               </button>
-              {p.status === 'succeeded' && !real && (
+              {p.status === 'succeeded' && (
                 <button
                   onClick={(e) => { e.stopPropagation(); router.push(`/dashboard/refunds?payment=${p.id}`); setOpenMenu(null); }}
                   className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
@@ -234,12 +234,12 @@ export default function PaymentsPage() {
                   <button
                     onClick={(e) => {
                       e.stopPropagation();
-                      toast(p.customer_email ? `Receipt sent to ${p.customer_email}` : 'No email on file for this customer');
+                      router.push(`/dashboard/payments/${p.id}`);
                       setOpenMenu(null);
                     }}
                     className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
                   >
-                    <span className="flex items-center gap-2"><Mail size={13} /> Resend receipt</span>
+                    <span className="flex items-center gap-2"><Mail size={13} /> Email receipt</span>
                   </button>
                 </>
               )}
@@ -257,13 +257,6 @@ export default function PaymentsPage() {
                   </a>
                 </>
               )}
-              <div className="border-t border-gray-100 my-1" />
-              <button
-                onClick={(e) => { e.stopPropagation(); toast('Exported to CSV'); setOpenMenu(null); }}
-                className="w-full text-left px-3 py-2 text-sm text-gray-700 hover:bg-gray-50"
-              >
-                <span className="flex items-center gap-2"><Download size={13} /> Export to CSV</span>
-              </button>
             </div>
           )}
         </div>

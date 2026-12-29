@@ -37,7 +37,25 @@ export function readItems(v: unknown): InvoiceItem[] | null {
   for (const raw of v as Partial<InvoiceItem>[]) {
     const description = text(raw?.description, 200);
     if (!description || !isAmount(raw.unit_price) || !isAmount(raw.quantity)) return null;
-    items.push({ description, quantity: raw.quantity, unit_price: raw.unit_price, amount: raw.unit_price * raw.quantity });
+    const catalogId = text(raw.catalog_id, 60);
+    items.push({
+      description, quantity: raw.quantity, unit_price: raw.unit_price, amount: raw.unit_price * raw.quantity,
+      ...(catalogId && { catalog_id: catalogId }),
+    });
   }
   return items;
+}
+
+export const isChain = (v: unknown): v is Chain =>
+  typeof v === 'string' && STABLECOINS.USDC.networks.includes(v as Chain);
+
+/** An address that can receive on this network, or null. */
+export const readAddress = (v: unknown, chain: Chain) =>
+  typeof v === 'string' ? payoutFor({ evm: v.trim(), solana: v.trim() }, chain) : null;
+
+/** A transaction hash in this network's own format, or null. */
+export function readHash(v: unknown, chain: Chain): string | null {
+  if (typeof v !== 'string') return null;
+  if (chain === 'solana') return /^[1-9A-HJ-NP-Za-km-z]{64,90}$/.test(v) ? v : null;
+  return /^0x[0-9a-fA-F]{64}$/.test(v) ? v.toLowerCase() : null;
 }

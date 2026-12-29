@@ -32,17 +32,20 @@ function read(): PayoutAddresses {
 /**
  * Forgets wallets saved in this browser by a different account.
  * What was entered before anyone signed in is kept for the first to do so.
+ * Settlement wallets saved to the account win, so every browser pays into the same place.
  */
-export function adoptAccount(id: string) {
+export function adoptAccount(id: string, saved: PayoutAddresses | null) {
   try {
     const owner = window.localStorage.getItem('cp.account');
-    if (owner === id) return;
-    if (owner) {
-      window.localStorage.removeItem(KEY);
-      window.localStorage.removeItem('cp.onboarding');
-      hydrated = false;
+    if (owner !== id) {
+      if (owner) {
+        window.localStorage.removeItem(KEY);
+        window.localStorage.removeItem('cp.onboarding');
+      }
+      window.localStorage.setItem('cp.account', id);
     }
-    window.localStorage.setItem('cp.account', id);
+    if (saved) window.localStorage.setItem(KEY, JSON.stringify(saved));
+    hydrated = false;
   } catch { /* storage unavailable: nothing was saved to forget */ }
 }
 

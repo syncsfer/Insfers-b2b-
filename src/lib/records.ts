@@ -1,10 +1,11 @@
 'use client';
 
+import { useCallback } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { api, ApiError } from '@/lib/api';
 import { useAccountInfo } from '@/lib/account';
 import { mockInvoices, mockPaymentLinks, mockPayments } from '@/lib/mock-data';
-import { useCollection } from '@/lib/use-collection';
+import { newId, useCollection } from '@/lib/use-collection';
 import type { Chain, Invoice, PaymentIntent, PaymentLink } from '@/types';
 
 /**
@@ -16,7 +17,7 @@ import type { Chain, Invoice, PaymentIntent, PaymentLink } from '@/types';
  */
 const REFRESH_MS = 5_000;
 
-interface Records<T> {
+export interface Records<T> {
   items: T[];
   /** Real records from the database, not samples. */
   real: boolean;
@@ -24,7 +25,7 @@ interface Records<T> {
   error: string | null;
 }
 
-function useList<T>(name: 'links' | 'invoices' | 'payments', sample: T[]): Records<T> {
+export function useList<T>(name: string, sample: T[]): Records<T> {
   const { database, account } = useAccountInfo();
   const query = useQuery({
     queryKey: ['records', account?.id, name],
@@ -71,6 +72,50 @@ export function useInvoices() {
   return { ...list, addLocal: local.add, create };
 }
 
+export interface Editable<T> extends Records<T> {
+  /** Resolves to the new record's id. Rejects with a sentence to show. */
+  add: (item: Partial<T>) => Promise<string>;
+  update: (id: string, changes: Partial<T>) => Promise<void>;
+  remove: (id: string) => Promise<void>;
+}
+
+/** A list the merchant edits: saved to their account, or in this browser without one. */
+export function useRecords<T extends { id: string }>(kind: string, sample: T[]): Editable<T> {
+  const local = useCollection<T>(kind, sample);
+  const list = useList<T>(kind, local.items);
+  const refresh = useRefresh();
+  const { real } = list;
+  return {
+    ...list,
+    add: async item => {
+      if (!real) {
+        const id = item.id ?? newId(kind.slice(0, 4));
+        local.add({ created_at: new Date().toISOString(), ...item, id } as unknown as T);
+        return id;
+      }
+      const { id } = await api<{ id: string }>(`/api/data/${kind}`, 'POST', item);
+      await refresh();
+      return id;
+    },
+    update: async (id, changes) => {
+      if (!real) return local.update(id, changes);
+      await api(`/api/data/${kind}/${id}`, 'PATCH', changes);
+      await refresh();
+    },
+    remove: async id => {
+      if (!real) return local.remove(id);
+      await api(`/api/data/${kind}/${id}`, 'DELETE');
+      await refresh();
+    },
+  };
+}
+
+/** Rereads every list after a change, since one change can move several. */
+export function useRefresh() {
+  const client = useQueryClient();
+  return useCallback(() => client.invalidateQueries({ queryKey: ['records'] }), [client]);
+}
+
 export type PublicItem =
   | { kind: 'link'; link: PaymentLink; merchantName: string }
   | { kind: 'invoice'; invoice: Invoice; merchantName: string };
@@ -91,6 +136,23 @@ export function usePublicItem(id: string | null) {
     },
   });
   return { item: query.data ?? null, loading: !!id && query.isPending, failed: query.isError };
+}
+
+/** Reads one thing by the id in its link. `item` is null when it does not exist. */
+export function usePublic<T>(path: string, refetchInterval: number | false = false) {
+  const query = useQuery({
+    queryKey: ['public', path],
+    refetchInterval,
+    queryFn: async (): Promise<T | null> => {
+      try {
+        return await api<T>(`/api/public/${path}`);
+      } catch (error) {
+        if (error instanceof ApiError && error.status === 404) return null;
+        throw error;
+      }
+    },
+  });
+  return { item: query.data ?? null, loading: query.isPending, failed: query.isError && !query.data, refetch: query.refetch };
 }
 
 /**

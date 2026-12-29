@@ -45,7 +45,7 @@ export function OnboardingForm() {
     setError('');
     try {
       const { id } = await api<{ id: string }>('/api/auth/signup', 'POST', { businessName, email, password });
-      adoptAccount(id);
+      adoptAccount(id, null);
     } catch (e) {
       // Without a database there are no accounts, so the demo carries on.
       if (!(e instanceof ApiError) || e.database) {
